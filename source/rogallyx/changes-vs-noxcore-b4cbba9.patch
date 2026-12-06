@@ -763,7 +763,7 @@ index 652747c..a3b0af6 100644
      /// The device in use: the mode chosen (the pad's only while one is connected).
      InputDevice activeDevice() const { return device_; }
 diff --git a/noxsdl/src/pad/pad_bindings.cpp b/noxsdl/src/pad/pad_bindings.cpp
-index d63fb29..a905944 100644
+index d63fb29..24d7d92 100644
 --- a/noxsdl/src/pad/pad_bindings.cpp
 +++ b/noxsdl/src/pad/pad_bindings.cpp
 @@ -112,6 +112,7 @@ std::optional<bool> flag(std::string_view v)
@@ -799,15 +799,7 @@ index d63fb29..a905944 100644
          if (sameName(name, n)) {
              return true;
          }
-@@ -328,6 +338,7 @@ PadConfig defaultPadConfig()
-     bind("Chat", B::DpadRight, true); // (the on-screen keyboard opens with the line)
-     bind("TeamChat", B::DpadLeft, true);
-     bind("ToggleConsole", B::RightStick, true);
-+    bind("ScreenShot", B::RightStick); // (noxcore-arkos) R3: a screenshot (nox<n>.bmp in the game folder)
-     bind("MenuAccept", B::South);
-     bind("MenuBack", B::East);
-     bind("MenuBack", B::Start);
-@@ -419,6 +430,7 @@ std::string formatPadConfig(const PadConfig& c)
+@@ -419,6 +429,7 @@ std::string formatPadConfig(const PadConfig& c)
      out += std::string("InvertY = ") + (s.invertY ? "1" : "0") + "\n";
      out += std::string("Rumble = ") + (s.rumble ? "1" : "0") + "\n";
      out += "Prompts = " + std::string(kPromptNames[static_cast<std::size_t>(s.prompts)]) + "\n";

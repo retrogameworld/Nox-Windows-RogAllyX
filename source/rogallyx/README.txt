@@ -40,7 +40,7 @@ WHAT'S DIFFERENT FROM NOX CORE
   Anbernic handhelds): the face buttons' jobs move, and every prompt shows the button to press.
 - The inventory's map square works. Save lists reach their box's edge; save dates in your Windows date
   format, on one line.
-- A skips the logos, the legal screen and chapter pictures. R3 takes a screenshot.
+- A skips the logos, the legal screen and chapter pictures.
 - Speech, sounds and music wait until a level (and its chapter picture) is shown.
 - The spellbook award's sparkles and flying icon move smoothly at 60 FPS.
 - The window appears only once loading is done, straight in fullscreen. Volume buttons don't act as keys.

@@ -22,5 +22,5 @@ ROG Ally X (Windows 11, 1920 x 1080 @ 120 Hz, built-in controller).
 - **Speech, sounds and music wait** until a chapter's picture is gone and the level is shown: the captain's speech is
   no longer cut off when you skip the picture.
 - **The spellbook award is smooth at 60 FPS** (sparkles, trail and the flying icon); sparks drawn in two batches.
-- R3 takes a screenshot; the volume buttons no longer count as key presses; no mouse pointer during the
+- The volume buttons no longer count as key presses; no mouse pointer during the
   "use a controller?" question without a mouse.

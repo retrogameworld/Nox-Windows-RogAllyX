@@ -35,7 +35,6 @@ The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 | Skipping logos and chapter pictures | B only | A or B |
 | Captain's speech, first sounds, level music | start under the chapter picture (the speech is cut off when you skip it) | wait until the picture is gone and the level is shown |
 | Spellbook award (sparkles, flying icon) | moves 30 times a second: jitters at 60 FPS | smooth at 60 FPS |
-| R3 | nothing (LT + R3 is the console) | screenshot |
 | Volume buttons | count as key presses (skip the intro) | ignored by the game |
 | "Use a controller?" pointer | a mouse pointer sits in the corner with no mouse | no pointer without a mouse |
 
@@ -93,7 +92,7 @@ NoX Core's controller layout (change any of it on the Controller screen):
 | A | interact (talk, open, pick up) | |
 | X, Y, B, RB, LB | spell slots 1 to 5 | |
 | L3 | jump | |
-| R3 | **screenshot** (`nox1.bmp`... in the game folder) | the console |
+| R3 | | the console |
 | D-pad up / down | health / mana potion | cure poison / swap weapons |
 | D-pad left / right | previous / next spell set | team chat / chat |
 | View | inventory | spellbook |
@@ -157,7 +156,7 @@ Every change is marked in the source with `(noxcore-arkos)` (shared with the RG3
   picture is up or the level is loading; a loaded save's music and the level script's music held the same way.
 - **Smooth spellbook award** (`screen_particles.cpp`, `spellbook.cpp`, `quickbar.cpp`): sparks and the flying icon
   drawn between their 30-a-second steps, measured from the step's own frame; sparks drawn in two batches.
-- **Skipping, screenshots, volume** (`pad_game.cpp`, `pad_bindings.cpp`, `main.cpp`, `game_cursor.cpp`).
+- **Skipping, the pointer, volume** (`pad_game.cpp`, `main.cpp`, `game_cursor.cpp`).
 
 ## Source code and license
 The source is in the [`source`](source) folder: NoX Core with these changes. It is **open source under the GNU GPL
