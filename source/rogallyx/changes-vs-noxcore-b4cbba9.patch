@@ -1,0 +1,1228 @@
+diff --git a/noxcore/src/client/solo_saves.cpp b/noxcore/src/client/solo_saves.cpp
+index 7b87dfa..7a900d5 100644
+--- a/noxcore/src/client/solo_saves.cpp
++++ b/noxcore/src/client/solo_saves.cpp
+@@ -200,16 +200,33 @@ std::string_view className(int cls)
+ std::string whenText(const std::array<std::uint16_t, 8>& t)
+ {
+ #ifdef _WIN32
++    // (noxcore-ally) The Windows user's own short date (Settings > Time & language), its year cut to two
++    // digits, then the 24-hour time, no comma: "12/06/26 15:30" for MM/dd/yyyy. The save menu's date
++    // column is narrow (selchar.wnd's 511): with the year in full and a comma the time went onto a line
++    // of its own. (Was the system locale's default short date, which ignores the user's setting.)
+     SYSTEMTIME st{t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]};
+     char date[256] = {};
+     char time[256] = {};
+-    GetDateFormatA(LOCALE_SYSTEM_DEFAULT, DATE_SHORTDATE, &st, nullptr, date, sizeof date);
+-    GetTimeFormatA(LOCALE_SYSTEM_DEFAULT, TIME_NOSECONDS | TIME_NOTIMEMARKER | TIME_FORCE24HOURFORMAT, &st, nullptr, time,
++    char pattern[128] = {};
++    std::string shortDate;
++    if (GetLocaleInfoA(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, pattern, sizeof pattern) > 0) {
++        shortDate = pattern;
++        if (const auto at = shortDate.find("yyyy"); at != std::string::npos) {
++            shortDate.replace(at, 4, "yy");
++        }
++    }
++    if (shortDate.empty() ||
++        GetDateFormatA(LOCALE_USER_DEFAULT, 0, &st, shortDate.c_str(), date, sizeof date) == 0) {
++        std::snprintf(date, sizeof date, "%u/%u/%02u", t[1], t[3], t[0] % 100u);
++    }
++    GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS | TIME_NOTIMEMARKER | TIME_FORCE24HOURFORMAT, &st, nullptr, time,
+                    sizeof time);
+-    return std::string(date) + ", " + time + " ";
++    return std::string(date) + " " + time + " ";
+ #else
++    // (noxcore-arkos) Compact - "12/6/26 15:30": the save menu's date column is 130 pixels wide (selchar.wnd's
++    // 511), and with the year in full and a comma the time went onto a line of its own.
+     char buf[64];
+-    std::snprintf(buf, sizeof buf, "%u/%u/%u, %u:%02u ", t[1], t[3], t[0], t[4], t[5]);
++    std::snprintf(buf, sizeof buf, "%u/%u/%02u %u:%02u ", t[1], t[3], t[0] % 100u, t[4], t[5]);
+     return buf;
+ #endif
+ }
+diff --git a/noxsdl/src/app.hpp b/noxsdl/src/app.hpp
+index 3edd27e..62da22c 100644
+--- a/noxsdl/src/app.hpp
++++ b/noxsdl/src/app.hpp
+@@ -873,6 +873,7 @@ struct App {
+         SDL_FPoint pos{}, step{}, target{};
+         std::uint32_t frames = 0; ///< client frames (30 a second) since it started
+         bool burst = false;
++        bool halfSparked = true; ///< (noxcore-arkos) this step's second trail spark thrown halfway (drawFlight)
+     };
+     std::optional<AwardFlight> flight;
+     /// The quiet ability awards (MSG_REPORT_ABILITY_AWARD without 0x80, which fill no slot) the
+diff --git a/noxsdl/src/app_settings.cpp b/noxsdl/src/app_settings.cpp
+index a9d747b..54285b2 100644
+--- a/noxsdl/src/app_settings.cpp
++++ b/noxsdl/src/app_settings.cpp
+@@ -339,8 +339,24 @@ void applyDisplay(App& app)
+         ok = SDL_SetWindowFullscreen(app.window, false);
+     } else {
+         const SDL_DisplayMode* mode = nullptr;
++        SDL_DisplayMode best{};
+         if (app.display == 2) {
+-            mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(app.window));
++            // (noxcore-ally) Fullscreen at the screen's own best mode (SDL lists the largest, then the
++            // fastest, first): the ROG Ally's 1920 x 1080 at 120 Hz, though its desktop runs at 1600 x 900.
++            // Was the desktop's mode. Fullscreen windowed (Display 1) still uses the desktop's.
++            const SDL_DisplayID display = SDL_GetDisplayForWindow(app.window);
++            mode = SDL_GetDesktopDisplayMode(display);
++            int count = 0;
++            if (SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count)) {
++                if (count > 0 && modes[0]) {
++                    best = *modes[0];
++                    mode = &best;
++                }
++                SDL_free(modes);
++            }
++            if (mode) {
++                SDL_Log("display: fullscreen mode %dx%d at %.0f Hz", mode->w, mode->h, static_cast<double>(mode->refresh_rate));
++            }
+         }
+         ok = SDL_SetWindowFullscreenMode(app.window, mode) && SDL_SetWindowFullscreen(app.window, true);
+     }
+diff --git a/noxsdl/src/audio.cpp b/noxsdl/src/audio.cpp
+index 83d37ab..bd869a9 100644
+--- a/noxsdl/src/audio.cpp
++++ b/noxsdl/src/audio.cpp
+@@ -278,6 +278,20 @@ void Audio::releaseCues(double gameTime)
+ 
+ void Audio::music(int track, int volume)
+ {
++    // (noxcore-arkos) The menus' own: nothing held is left to play over them.
++    musicHeld_ = false;
++    pendingMusic_.reset();
++    pendingTrack_.reset();
++    music_.set(track, volume);
++}
++
++void Audio::scriptMusic(int track, int volume)
++{
++    if (musicHeld_) {
++        pendingTrack_ = std::pair{track, volume};
++        pendingMusic_.reset(); // (the script's over a save's earlier ask)
++        return;
++    }
+     music_.set(track, volume);
+ }
+ 
+diff --git a/noxsdl/src/audio.hpp b/noxsdl/src/audio.hpp
+index e2cc1f9..e186540 100644
+--- a/noxsdl/src/audio.hpp
++++ b/noxsdl/src/audio.hpp
+@@ -32,6 +32,8 @@
+ #include <map>
+ #include <memory>
+ #include <mutex>
++#include <optional>
++#include <utility>
+ #include <span>
+ #include <vector>
+ #include <string>
+@@ -92,10 +94,36 @@ public:
+     int musicStackSize() const { return music_.stackSize(); }
+     nox::audio::MusicPlayer::Entry musicStackEntry(int i) const { return music_.stackEntry(i); }
+     void setMusicStackEntry(int i, const nox::audio::MusicPlayer::Entry& e) { music_.setStackEntry(i, e); }
++    /// (noxcore-arkos) A saved game's music: kept till releaseMusic (the level shown), not started as the
++    /// save is read - it played under the loading screen.
+     void restoreMusic(const nox::audio::MusicPlayer::Entry& current, int stackSize)
+     {
+-        music_.restore(current);
+-        music_.setStackSize(stackSize);
++        pendingMusic_ = PendingMusic{current, stackSize};
++        pendingTrack_.reset(); // (the save's over an earlier ask)
++    }
++    /// (noxcore-arkos) A map script's music (the solo host's Music): held like the cues while holdMusic -
++    /// a level's own track started as the screen faded in, under the loading screen.
++    void scriptMusic(int track, int volume);
++    /// (noxcore-arkos) While held, the save's and the script's music wait (the latest of each); let go,
++    /// they play. main.cpp holds it while a map loads, is held back, or a chapter's picture is up.
++    void holdMusic(bool held)
++    {
++        musicHeld_ = held;
++        if (!held) {
++            releaseMusic();
++        }
++    }
++    void releaseMusic()
++    {
++        if (pendingMusic_) {
++            music_.restore(pendingMusic_->current);
++            music_.setStackSize(pendingMusic_->stackSize);
++            pendingMusic_.reset();
++        }
++        if (pendingTrack_) {
++            music_.set(pendingTrack_->first, pendingTrack_->second);
++            pendingTrack_.reset();
++        }
+     }
+     /// Speech (playDialogFile): dialog\<name>.wav; stopDialog fades it out.
+     void dialog(std::string name, int volume = 100);
+@@ -174,6 +202,13 @@ private:
+     GameSounds sounds_; ///< (the engine reads its table)
+     nox::audio::SoundEngine engine_;
+     nox::audio::MusicPlayer music_;
++    struct PendingMusic {
++        nox::audio::MusicPlayer::Entry current;
++        int stackSize = 0;
++    };
++    std::optional<PendingMusic> pendingMusic_; ///< (noxcore-arkos) restoreMusic's, till releaseMusic
++    std::optional<std::pair<int, int>> pendingTrack_; ///< (noxcore-arkos) scriptMusic's track and volume, held
++    bool musicHeld_ = false; ///< (noxcore-arkos) holdMusic
+     nox::audio::DialogPlayer dialog_;
+     Switches on_;
+     std::deque<nox::client::AudioCue> cues_;
+diff --git a/noxsdl/src/cinematics.cpp b/noxsdl/src/cinematics.cpp
+index 08791b3..5caffb6 100644
+--- a/noxsdl/src/cinematics.cpp
++++ b/noxsdl/src/cinematics.cpp
+@@ -16,6 +16,7 @@
+ #include "noxcore/util/bytes.hpp"
+ 
+ #include <algorithm>
++#include <functional>
+ #include <cmath>
+ #include <cstdio>
+ #include <exception>
+@@ -152,7 +153,7 @@ public:
+     void music(int track, int volume) override
+     {
+         if (c_.audio_) {
+-            c_.audio_->music(track, volume);
++            c_.audio_->scriptMusic(track, volume); // (noxcore-arkos) held while the level loads
+         }
+     }
+     void playVoice(std::string_view file, int volume) override
+@@ -1446,6 +1447,21 @@ void Cinematics::openLoadMenu()
+         // (noxcpp: a mod's campaign named between the heading and the lists: campaign_line.hpp.)
+         nox::gui::WindowDef def = nox::gui::loadWindowFile(gameDir_ / "window" / "selchar.wnd");
+         addCampaignLine(def, campaignTitle_, 108, 92, 400, 14);
++        // (noxcore-arkos) The lists out over the hidden arrows' strip (504 / 505 at x 512, 20 wide): the
++        // black box runs on there, and the selected line's bar and the controller's focus frame stopped
++        // 24 pixels short of its right edge.
++        {
++            constexpr int kWider = 24;
++            const std::function<void(nox::gui::WindowDef&)> widen = [&](nox::gui::WindowDef& d) {
++                if (d.id == kLists || d.id == kInfo) {
++                    d.width += kWider;
++                }
++                for (auto& c : d.children) {
++                    widen(c);
++                }
++            };
++            widen(def);
++        }
+         loadMenu_ = gui_.load(def, [this](gui::Window&, int message, gui::Window& from) {
+             if (message == gui::PadScrolled) {
+                 // (noxcpp) The game controller scrolled the lists' line into view: the three together.
+diff --git a/noxsdl/src/cinematics.hpp b/noxsdl/src/cinematics.hpp
+index 4971fca..57f9368 100644
+--- a/noxsdl/src/cinematics.hpp
++++ b/noxsdl/src/cinematics.hpp
+@@ -200,6 +200,8 @@ public:
+     bool briefingShown() const { return briefed_; }
+     /// A briefing or the load menu is up (it takes the input).
+     bool screenUp() const;
++    /// (noxcore-arkos) Only a briefing's picture up (no load menu or dialog over it): any button skips it.
++    bool scrollOnly() const { return brief_.shown && loadMenu_ == nullptr && dialog_ == nullptr; }
+     /// Whether the game refuses `control` now (the widescreen's, a fade's Escape). (noxcpp: Escape
+     /// not refused for the map's black once it's stuck: screen_watch.hpp's BlackWatch, VD-67.)
+     bool refuses(std::string_view control) const;
+diff --git a/noxsdl/src/controller_window.cpp b/noxsdl/src/controller_window.cpp
+index 4f968e2..daea5c7 100644
+--- a/noxsdl/src/controller_window.cpp
++++ b/noxsdl/src/controller_window.cpp
+@@ -24,9 +24,9 @@ using Color = nox::gui::Color;
+ constexpr std::int32_t kPanel = 7200, kPicture = 7201, kLayerBox = 7202, kTabButtons = 7203, kTabSettings = 7204;
+ constexpr std::int32_t kButtonsPage = 7210, kList = 7211, kSettingsPage = 7220;
+ constexpr std::int32_t kSlider = 7240;   ///< 7240-7242: the left and right dead zones, the run's tilt
+-constexpr std::int32_t kDropBox = 7254;  ///< 7254-7257: aim assist, the lock, the buttons' names, Use
+-constexpr std::int32_t kDropItem = 7260; ///< 7260 + 10 * drop-down + choice (to 7291)
+-constexpr std::int32_t kInvert = 7300, kRumble = 7301;
++constexpr std::int32_t kDropBox = 7254;  ///< 7254-7258: aim assist, the lock, the buttons' names, Use, Layout
++constexpr std::int32_t kDropItem = 7260; ///< 7260 + 10 * drop-down + choice (to 7301)
++constexpr std::int32_t kInvert = 7330, kRumble = 7331; ///< (noxcore-ally: were 7300 / 7301, Layout's choices now)
+ constexpr std::int32_t kDefaults = 7310, kReset = 7311, kBack = 7312;
+ constexpr std::int32_t kPopup = 7320;
+ // The donors of the game's look: AdVidOpt.wnd's check box and button, servopts.wnd's tab.
+@@ -42,19 +42,21 @@ constexpr int kCell0 = 140, kCell1 = 196, kCellW = 54;
+ /// The settings: a row each, its label over its control.
+ constexpr int kRowY0 = 6, kRowStep = 34, kControlX = 6, kControlY = 13, kControlW = 238;
+ 
+-constexpr int kSliderCount = 3, kDropCount = 4;
++constexpr int kSliderCount = 3, kDropCount = 5;
+ constexpr std::array<std::pair<int, int>, kSliderCount> kSliderRange{{{0, 50}, {0, 50}, {30, 95}}};
+-constexpr std::array<int, kDropCount> kDropChoices{4, 2, 4, 2};
++constexpr std::array<int, kDropCount> kDropChoices{4, 2, 4, 2, 2};
+ /// The drop-down saying which the player plays with (the input mode: not in the file).
+ constexpr int kUseDrop = 3;
+-/// The settings' rows, top down: Use, the sliders, the other drop-downs.
++/// (noxcore-ally) The face buttons' layout (pad::FaceLayout): Standard or the RG353V's.
++constexpr int kLayoutDrop = 4;
++/// The settings' rows, top down: Use, the sliders, the other drop-downs (Layout last).
+ constexpr int sliderRow(int i)
+ {
+     return 1 + i;
+ }
+ constexpr int dropRow(int i)
+ {
+-    return i == kUseDrop ? 0 : 1 + kSliderCount + i;
++    return i == kUseDrop ? 0 : i < kUseDrop ? 1 + kSliderCount + i : kSliderCount + i;
+ }
+ constexpr int kRowCount = kSliderCount + kDropCount;
+ 
+@@ -472,6 +474,9 @@ int ControllerWindow::dropValue(int which) const
+     if (which == kUseDrop) {
+         return callbacks_.padMode && callbacks_.padMode() ? 0 : 1;
+     }
++    if (which == kLayoutDrop) {
++        return static_cast<int>(s.layout);
++    }
+     return which == 0 ? static_cast<int>(s.aimAssist) : which == 1 ? static_cast<int>(s.lockMode) : static_cast<int>(s.prompts);
+ }
+ 
+@@ -486,6 +491,8 @@ void ControllerWindow::setDropValue(int which, int value)
+         s.aimAssist = static_cast<pad::AimAssist>(value);
+     } else if (which == 1) {
+         s.lockMode = static_cast<pad::LockMode>(value);
++    } else if (which == kLayoutDrop) {
++        s.layout = static_cast<pad::FaceLayout>(value);
+     } else {
+         s.prompts = static_cast<pad::PromptStyle>(value);
+     }
+@@ -507,6 +514,9 @@ std::string ControllerWindow::dropName(int which, int value) const
+     if (which == kUseDrop) {
+         return value == 0 ? NOX_TR("input_mode.controller", "Controller") : NOX_TR("input_mode.mouse", "Mouse and Keyboard");
+     }
++    if (which == kLayoutDrop) {
++        return value == 0 ? "Standard (A Bottom)" : "RG353V (A Right)";
++    }
+     switch (value) {
+     case 0: return NOX_TR("controller.prompts.auto", "As the Controller");
+     case 1: return "Xbox";
+@@ -903,6 +913,11 @@ std::string ControllerWindow::tooltip() const
+                       "screen and on the spell bar: as the connected controller's,\n"
+                       "or always one family's.");
+     }
++    if (row == dropRow(kLayoutDrop)) { // (noxcore-ally)
++        return "Which face button does which job. RG353V: as on the\n"
++               "Anbernic RG353V (A on the right): the bottom and right\n"
++               "buttons swap jobs, and the left and top. Prompts follow.";
++    }
+     return {};
+ }
+ 
+@@ -1095,10 +1110,11 @@ void ControllerWindow::drawPicture(gui::Window&, gui::Painter& p)
+         if (b == PadButton::Guide) {
+             continue;
+         }
+-        const pad::ButtonLabel l = label(b);
++        // (noxcore-ally) The pad's own label at this place: label() names the button doing a job (Layout).
++        const pad::ButtonLabel l = label(pads_.physical(b));
+         if (l.glyph != pad::Glyph::Place) {
+             pad::GlyphInk ink;
+-            const bool on = lit && *lit == b;
++            const bool on = lit && *lit == pads_.physical(b);
+             ink.ink = on ? fcolor(30, 20, 6) : fcolor(230, 220, 200);
+             ink.fill = on ? gold : part;
+             pad::drawGlyph(r, font, l, c.x - rad, c.y, rad * 2, ink);
+@@ -1113,7 +1129,9 @@ void ControllerWindow::drawPicture(gui::Window&, gui::Painter& p)
+     // The callouts: a line to the button, its glyph and what it does on the layer shown.
+     pad::GlyphInk ink;
+     for (const pad::Callout& c : L.callouts) {
+-        const bool on = lit && *lit == c.button;
++        // (noxcore-ally) c.button is a place on the pad; the job it does is pads_.physical's (Layout).
++        const PadButton job = pads_.physical(c.button);
++        const bool on = lit && *lit == job;
+         const float lx = L.labelX(c);
+         const float inner = c.left ? lx + L.labelW + 1 : lx - 1;
+         const SDL_FColor lineColour = on ? gold : fcolor(150, 110, 40, 0.75f);
+@@ -1123,11 +1141,11 @@ void ControllerWindow::drawPicture(gui::Window&, gui::Painter& p)
+         pad::shape::fill(r, pts, lineColour);
+         // What it does: the game's actions on it on that layer (the modifier says so).
+         std::string what;
+-        if (mod && c.button == *mod) {
++        if (mod && job == *mod) {
+             what = pad::actionTitle(pad::padActionName(pad::PadAction::Modifier));
+         } else {
+             for (const auto& bnd : config_.bindings) {
+-                if (bnd.button == c.button && bnd.withModifier == layer && !pad::menuRow(bnd.action) &&
++                if (bnd.button == job && bnd.withModifier == layer && !pad::menuRow(bnd.action) &&
+                     bnd.action != pad::padActionName(pad::PadAction::Modifier)) {
+                     const std::string t = pad::actionTitleFor(bnd.action, titleFor_);
+                     if (what.find(t) == std::string::npos) {
+@@ -1136,7 +1154,7 @@ void ControllerWindow::drawPicture(gui::Window&, gui::Painter& p)
+                 }
+             }
+         }
+-        const pad::ButtonLabel l = label(c.button);
++        const pad::ButtonLabel l = label(job); // (the button at c.button: label() names a job's button)
+         const float gh = 12 * s;
+         ink.ink = on ? fcolor(255, 232, 150) : gold;
+         const float gw = pad::drawGlyph(r, font, l, o.x + lx * s, o.y + c.y * s, gh, ink) / s;
+@@ -1242,6 +1260,7 @@ void ControllerWindow::drawSettings(gui::Window& self, gui::Painter& p)
+         NOX_TR("controller.setting.aim_assist", "Aim Assist"),
+         NOX_TR("controller.setting.lock", "Target Lock"),
+         NOX_TR("controller.setting.prompts", "Button Names"),
++        "Button Layout", // (noxcore-ally) kLayoutDrop
+     };
+     static_assert(dropRow(kUseDrop) == 0 && sliderRow(0) == 1 && dropRow(0) == 1 + kSliderCount);
+     for (std::size_t i = 0; i < labels.size(); ++i) {
+diff --git a/noxsdl/src/game_cursor.cpp b/noxsdl/src/game_cursor.cpp
+index fa1ca67..a909d80 100644
+--- a/noxsdl/src/game_cursor.cpp
++++ b/noxsdl/src/game_cursor.cpp
+@@ -203,6 +203,11 @@ void drawCursor(App& app, CursorType type, float scale)
+         }
+         return;
+     }
++    // (noxcore-arkos) The question with no mouse connected (a handheld's own controls): no pointer,
++    // which would sit at its start in the top left.
++    if (padModeAsking(app) && !app.testMouse && !SDL_HasMouse()) {
++        return;
++    }
+     if (!app.cursor || (!app.testMouse && SDL_GetMouseFocus() != app.window)) {
+         return;
+     }
+diff --git a/noxsdl/src/game_session.cpp b/noxsdl/src/game_session.cpp
+index 0ae82dc..0742365 100644
+--- a/noxsdl/src/game_session.cpp
++++ b/noxsdl/src/game_session.cpp
+@@ -758,6 +758,12 @@ void setUpLiveSession(App& app, const std::string& host)
+                                                 app.font.get());
+     app.inventory->setSound([&app](std::uint32_t id) { uiSound(app, id); });
+     app.inventory->setClearSecondary([&app] { app.live->client().setSecondaryWeapon(0); });
++    app.inventory->setToggleMap([&app] { // (noxcore-arkos) the inventory's map square
++        if (app.minimap) {
++            app.minimap->toggle();
++            uiSound(app, app.minimap->shown() ? 0x310 : 0x311); // MapOpen / MapClose, as the map key's
++        }
++    });
+     app.summon = std::make_unique<SummonWindow>(app.things, app.strings.get(), *app.sprites, app.font.get());
+     app.summon->setSound([&app](std::uint32_t id) { uiSound(app, id); });
+     startBook(app);
+diff --git a/noxsdl/src/gui.cpp b/noxsdl/src/gui.cpp
+index 351db38..4cd2a7b 100644
+--- a/noxsdl/src/gui.cpp
++++ b/noxsdl/src/gui.cpp
+@@ -452,10 +452,20 @@ void Gui::drawNav(Painter& p)
+     if (!f || std::ranges::find(candidates, f) == candidates.end()) {
+         return;
+     }
++    // (noxcore-arkos) A list shows where the pad is with its own selected line: no frame round it too (a
++    // yellow box round the save list, say, against its all-black box).
++    if (f->type == nox::gui::WindowType::ScrollListBox) {
++        return;
++    }
+     // The game's own look leads: a button lit as the mouse lights it gets a faint frame only.
+     const SDL_Rect r = screenRect(*f);
+     const bool litItself = (f->state & kLit) && (f->status & st::Image) && !f->hiliteImage.empty();
+-    drawFocusFrame(p.renderer(), p.toOutput(r.x, r.y, r.w, r.h), p.scale(), litItself ? FocusLook::Lit : FocusLook::Normal);
++    // (noxcore-arkos) A button lit by its own art (the game menu's red bars) as the mouse lights it: that
++    // alone, as on a PC with the mouse - the gold frame round it too made it look too bright and glowy.
++    if (litItself) {
++        return;
++    }
++    drawFocusFrame(p.renderer(), p.toOutput(r.x, r.y, r.w, r.h), p.scale(), FocusLook::Normal);
+ }
+ 
+ void Gui::padFocus(Window* w)
+diff --git a/noxsdl/src/hud.cpp b/noxsdl/src/hud.cpp
+index 2e71ad1..f000cf8 100644
+--- a/noxsdl/src/hud.cpp
++++ b/noxsdl/src/hud.cpp
+@@ -499,8 +499,15 @@ void Hud::draw(SDL_Renderer* renderer, Font* font, SpriteCache& sprites, const n
+     // modifier's and the button's), small, centred on game pixel (cx, cy).
+     const auto padKey = [&](const pad::PromptLabels& prompt, float cx, float cy, float size) {
+         static const pad::GlyphInk ink{{1, 1, 1, 1}, {0.05f, 0.04f, 0.03f, 0.85f}, {0.55f, 0.52f, 0.48f, 1}};
++        // (noxcore-arkos) 1.6 times the size: at a handheld's 640 x 480 the 8-10 pixel prompts on the
++        // spell slots and potions couldn't be read; a pair (LT + View) less, being wider and taller
++        // (kPadPairScale). Kept on screen at every edge (the bottom cut the book's pair off).
++        size *= prompt.modifier ? pad::kPadPairScale : 1.6f;
+         const float width = pad::promptWidth(font, prompt, size * l.s);
+-        pad::drawPrompt(renderer, font, prompt, std::round(cx * l.s - width / 2), cy * l.s, size * l.s, ink);
++        const float height = pad::promptHeight(prompt, size * l.s);
++        const float left = std::clamp(std::round(cx * l.s - width / 2), 1.0f, std::max(1.0f, static_cast<float>(w) - width - 1));
++        const float mid = std::min(cy * l.s, static_cast<float>(h) - height / 2 - 1);
++        pad::drawPrompt(renderer, font, prompt, left, mid, size * l.s, ink);
+     };
+ 
+     // ---- the quickbar (quickBarCreate)
+diff --git a/noxsdl/src/inventory.cpp b/noxsdl/src/inventory.cpp
+index 3620506..021f32e 100644
+--- a/noxsdl/src/inventory.cpp
++++ b/noxsdl/src/inventory.cpp
+@@ -654,8 +654,11 @@ void Inventory::draw(SDL_Renderer* r, const nox::client::World& world, std::uint
+             return false;
+         }
+         static const pad::GlyphInk ink{{1, 1, 1, 1}, {0.05f, 0.04f, 0.03f, 0.85f}, {0.55f, 0.52f, 0.48f, 1}};
++        size *= padSwap_->modifier ? pad::kPadPairScale : 1.6f; // (noxcore-arkos) readable at a handheld's sizes, as the HUD's (hud.cpp)
+         const float width = pad::promptWidth(font_, *padSwap_, size * s);
+-        pad::drawPrompt(r, font_, *padSwap_, std::round(cx * s - width / 2), cy * s, size * s, ink);
++        const float left = std::max(1.0f, std::round(cx * s - width / 2));
++        const float mid = std::min(cy * s, static_cast<float>(h) - pad::promptHeight(*padSwap_, size * s) / 2 - 1);
++        pad::drawPrompt(r, font_, *padSwap_, left, mid, size * s, ink);
+         return true;
+     };
+     // Ammo and charges (ours, not the game's blue): white and bold, the font drawn twice a pixel
+@@ -1218,6 +1221,11 @@ bool Inventory::mouseUp(float x, float y, int w, int h, const nox::client::World
+             toggleIdentify();
+             return true;
+         }
++        // (noxcore-arkos) The map square (the third): the map shown or hidden.
++        if (state_ == 2 && !journal_ && in(kSpecial, px0, py0) && (static_cast<int>(py0) - 13) / kCell == 2 && toggleMap_) {
++            toggleMap_();
++            return true;
++        }
+         return state_ == 2 && contains(x, y, w, h);
+     }
+     const Drag d = *drag_;
+@@ -1557,6 +1565,10 @@ bool Inventory::padAccept(const PadSpot& spot, int w, int h, SDL_Point ground, c
+             toggleIdentify(); // the magnifier
+             return true;
+         }
++        if (spot.index == 2 && !journal_ && toggleMap_) {
++            toggleMap_(); // (noxcore-arkos) the map square: the map shown or hidden
++            return true;
++        }
+         return false;
+     case PadSpotKind::Journal:
+     case PadSpotKind::Secondary:
+diff --git a/noxsdl/src/inventory.hpp b/noxsdl/src/inventory.hpp
+index 0d2001c..55730f3 100644
+--- a/noxsdl/src/inventory.hpp
++++ b/noxsdl/src/inventory.hpp
+@@ -128,6 +128,9 @@ public:
+     /// weapon taken from its cell is dropped out of the inventory, worn or quick-clicked (the exe's
+     /// drag start did it at once, a move within the inventory too: OB-156, fixed).
+     void setClearSecondary(std::function<void()> clear) { clearSecondary_ = std::move(clear); }
++    /// (noxcore-arkos) The special column's map square chosen (mouse or pad): the map shown or hidden, as
++    /// the game's own does. (NoX Core drew it, lit while the map is up, but nothing answered it.)
++    void setToggleMap(std::function<void()> toggle) { toggleMap_ = std::move(toggle); }
+     /// The drag's cancel (Gui_CancelDragAndDrop's): a thing dragged from a cell put back at its
+     /// stack's end; the drag over.
+     void cancelDrag();
+@@ -339,7 +342,8 @@ private:
+     std::map<std::uint16_t, std::uint32_t> filed_;
+     /// clientSetAltWeapon(0) (the client's secondary weapon none, the server told).
+     std::function<void()> clearSecondary_;
+-    int state_ = 0;       ///< 0 closed, 1 opening, 2 open, 3 closing
++    std::function<void()> toggleMap_; ///< (noxcore-arkos) setToggleMap
++    int state_ = 0;      ///< 0 closed, 1 opening, 2 open, 3 closing
+     int slide_ = -225;    ///< the panel's top
+     int scroll_ = 0;      ///< tray scroll in pixels, 0-850
+     std::uint32_t lastFrame_ = 0;
+diff --git a/noxsdl/src/main.cpp b/noxsdl/src/main.cpp
+index ff4260f..7620e32 100644
+--- a/noxsdl/src/main.cpp
++++ b/noxsdl/src/main.cpp
+@@ -180,6 +180,9 @@ void syncLiveMap(App& app)
+     if (client.mapName().empty() || client.mapLoads() == app.liveMapLoads) {
+         return;
+     }
++    if (app.audio) {
++        app.audio->holdMusic(true); // (noxcore-arkos) a new map on its way: its music once it shows
++    }
+     const auto path = app.live->mapPath();
+     if (!path) {
+         return; // still downloading
+@@ -282,6 +285,14 @@ void speech(App& app)
+     if (!app.audio || !app.live || !app.strings) {
+         return;
+     }
++    // (noxcore-arkos) Not while a chapter's screen is up: its own line ("The work of a great wizard...")
++    // has the one voice channel, and skipping the screen stops that channel. An NPC's line opened
++    // meanwhile (the captain's, as the map starts) waited and is spoken once the screen is gone -
++    // it used to take the channel at once, be stopped by the skip, and never be heard.
++    if ((app.cinematics && app.cinematics->briefingShown()) || app.mapHeld ||
++        app.live->client().mapLoads() != app.liveMapLoads) { // (nor while the level still loads)
++        return;
++    }
+     const auto& world = app.live->client().world();
+     std::string id;
+     if (world.dialog().open) {
+@@ -767,8 +778,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
+         SDL_Log("SDL_Init failed: %s", SDL_GetError());
+         return SDL_APP_FAILURE;
+     }
+-    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (app->screenshot.empty() ? 0 : SDL_WINDOW_HIDDEN) |
+-                                  backend::additionalWindowFlags();
++    // (noxcore-ally) Made hidden always, and shown by the first frame (SDL_AppIterate) once the game's files are
++    // read and Options' Display is applied: the window appears straight in its fullscreen, not as a plain
++    // window for the seconds the loading takes.
++    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | backend::additionalWindowFlags();
+     app->window = SDL_CreateWindow("NoX Core", opts.width, opts.height, flags);
+     if (!app->window) {
+         SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+@@ -1285,6 +1298,15 @@ void pressWithHand(App& app, std::uint32_t code, Act act)
+ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
+ {
+     auto* app = static_cast<App*>(appstate);
++    // (noxcore-arkos) Volume buttons are the system's volume, not keys for the game: as any key they
++    // skipped the intro movies. (On a Windows handheld such as the ROG Ally they reach the game as keys
++    // while Explorer runs, unless another program takes them first.)
++    if ((event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) &&
++        (event->key.scancode == SDL_SCANCODE_VOLUMEUP || event->key.scancode == SDL_SCANCODE_VOLUMEDOWN ||
++         event->key.scancode == SDL_SCANCODE_MUTE || event->key.key == SDLK_VOLUMEUP || event->key.key == SDLK_VOLUMEDOWN ||
++         event->key.key == SDLK_MUTE)) {
++        return SDL_APP_CONTINUE;
++    }
+     // (noxcpp) The game controllers first: the pads kept, the device in use; a pad button's edge
+     // for the bindings below (or, with a menu up, its MenuBack as Escape: the event is that key's).
+     const std::optional<pad::PadEdge> padEdge = padEventFirst(*app, *event);
+@@ -1893,6 +1915,61 @@ void layoutView(App& app, bool embedded)
+ 
+ /// A frame of the menus (out of a game): --mouse-script's steps, a movie or the legal screen, the
+ /// menus and Options with the pointer's sparks, presented (a --screenshot run's shot once due).
++/// (noxcore-ally) Widescreen menus: on a window wider than 4:3, a 16:9
++/// picture beside the exe fills the window behind the 640 x 480 screen instead of black bars: which 0, the main
++/// menu's (remaster/menu_wide.bmp: AI-painted sides, its middle the HD background), 1 the title (legal) screen's
++/// (remaster/legal_wide.bmp). Its middle 4:3 lies exactly under the screen's own picture. Without the file (or
++/// with NOX_REMASTER=0): the bars as before.
++void drawWideMenuBackground(App& app, int which)
++{
++    static const char* const kFiles[] = {"remaster/menu_wide.bmp", "remaster/legal_wide.bmp"};
++    static SDL_Texture* wides[2] = {};
++    static SDL_Renderer* madeFors[2] = {};
++    static bool trieds[2] = {};
++    which = std::clamp(which, 0, 1);
++    SDL_Texture*& wide = wides[which];
++    SDL_Renderer*& madeFor = madeFors[which];
++    bool& tried = trieds[which];
++    static const bool off = [] {
++        const char* e = SDL_getenv("NOX_REMASTER");
++        return e && e[0] == '0';
++    }();
++    const float w = static_cast<float>(app.camera.viewWidth);
++    const float h = static_cast<float>(app.camera.viewHeight);
++    if (off || w * 3 <= h * 4 + 1) {
++        return;
++    }
++    if (madeFor != app.renderer) {
++        wide = nullptr;
++        tried = false;
++        madeFor = app.renderer;
++    }
++    if (!tried) {
++        tried = true;
++        if (const char* base = SDL_GetBasePath()) {
++            const std::string path = std::string(base) + kFiles[which];
++            if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
++                wide = SDL_CreateTextureFromSurface(app.renderer, s);
++                SDL_DestroySurface(s);
++                if (wide) {
++                    SDL_SetTextureScaleMode(wide, SDL_SCALEMODE_LINEAR);
++                }
++            }
++        }
++    }
++    if (!wide) {
++        return;
++    }
++    float tw = 0, th = 0;
++    SDL_GetTextureSize(wide, &tw, &th);
++    // the same height as the menus' 640 x 480 (scaled to fit), centred as they are
++    const float scale = std::min(w / 640.0f, h / 480.0f);
++    const float mh = 480 * scale;
++    const float mw = mh * tw / th;
++    const SDL_FRect dst{std::floor((w - mw) / 2), std::floor((h - mh) / 2), mw, mh};
++    SDL_RenderTexture(app.renderer, wide, nullptr, &dst);
++}
++
+ SDL_AppResult menusFrame(App& app, bool shotReady)
+ {
+     while (!app.mouseScript.empty() && SDL_GetTicks() >= app.mouseScript.front().atMs) {
+@@ -1946,8 +2023,10 @@ SDL_AppResult menusFrame(App& app, bool shotReady)
+     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+     SDL_RenderClear(app.renderer);
+     if (app.legal) {
++        drawWideMenuBackground(app, 1); // (noxcore-ally) the title screen's 16:9 picture
+         app.legal->draw(app.renderer, app.camera.viewWidth, app.camera.viewHeight);
+     } else if (!app.padModeThen) { // ((noxcpp) the start-up's question which to play with: on black, before anything)
++        drawWideMenuBackground(app, 0); // (noxcore-ally) the main menu's 16:9 picture
+         app.menus->draw(app.renderer, app.camera.viewWidth, app.camera.viewHeight);
+     }
+     if (app.options) {
+@@ -2786,6 +2865,16 @@ void runConsoleScript(App& app)
+ SDL_AppResult SDL_AppIterate(void* appstate)
+ {
+     auto* app = static_cast<App*>(appstate);
++    // (noxcore-ally) The window, made hidden (SDL_AppInit), shown now that everything's loaded, in its Display
++    // (fullscreen as set). A screenshot run's stays hidden.
++    static bool shown = false;
++    if (!shown && app->window) {
++        shown = true;
++        if (app->screenshot.empty()) {
++            SDL_ShowWindow(app->window);
++            SDL_RaiseWindow(app->window);
++        }
++    }
+     LocalHost::pumpRetired(); // (hosts that left their game, gone once their players acked)
+     tickHost(*app);
+     checkSession(*app); // (a map editor session's client side)
+@@ -2965,7 +3054,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
+                     app->audio->cue(cue);
+                 }
+             }
+-            app->audio->releaseCues(app->interpolator.gameTime());
++            // (noxcore-arkos) Held while a chapter's screen is up: the map's first sounds (the arrival's
++            // magic) came with the map, under the chapter picture; now they come as the game shows. Held too
++            // while the level is still loading (holdMap) and till the client's new map is loaded at all.
++            // The music the same way (a loaded save's, the map script's): Audio::holdMusic.
++            const bool held = (app->cinematics && app->cinematics->briefingShown()) || app->mapHeld ||
++                              client.mapLoads() != app->liveMapLoads || client.mapName().empty();
++            app->audio->holdMusic(held);
++            if (!held) {
++                app->audio->releaseCues(app->interpolator.gameTime());
++            }
+         } else {
+             for (const auto& cue : client.takeAudio()) { // silent: the gestures still show
+                 if (cue.kind == nox::client::AudioCue::Kind::SpellChant && app->chant) {
+diff --git a/noxsdl/src/menus.cpp b/noxsdl/src/menus.cpp
+index 997edf0..55d8c84 100644
+--- a/noxsdl/src/menus.cpp
++++ b/noxsdl/src/menus.cpp
+@@ -480,6 +480,21 @@ void Menus::enter(State s)
+         const std::string campaign = solo_ ? soloCampaignTitle() : std::string();
+         // (In the strip the places use: a solo screen has no places.)
+         addCampaignLine(def, campaign, kCharPlacesRect.x, kCharPlacesRect.y, kCharPlacesRect.w, kCharPlacesRect.h);
++        if (solo_) {
++            // (noxcore-ally) As the in-game Load screen's (cinematics.cpp, noxcore-arkos): the lists out
++            // over the hidden arrows' strip (504 / 505, 20 wide), so the selected line's bar and the
++            // controller's focus reach the black box's right edge (they stopped 24 pixels short).
++            constexpr int kWider = 24;
++            const auto widen = [](auto& self, nox::gui::WindowDef& d) -> void {
++                if (d.id == kCharLists || d.id == kCharName) {
++                    d.width += kWider;
++                }
++                for (auto& c : d.children) {
++                    self(self, c);
++                }
++            };
++            widen(widen, def);
++        }
+         if (!solo_) {
+             // (noxcpp: where the selected character was last played, above the lists; under the
+             // buttons, when the game is a mode's, the switch between every character and that
+diff --git a/noxsdl/src/pad/gamepad_manager.cpp b/noxsdl/src/pad/gamepad_manager.cpp
+index 9c09b5f..79aa19b 100644
+--- a/noxsdl/src/pad/gamepad_manager.cpp
++++ b/noxsdl/src/pad/gamepad_manager.cpp
+@@ -157,8 +157,10 @@ ButtonLabel GamepadManager::label(PadButton b, PromptStyle style) const
+ {
+     SDL_Gamepad* g = active();
+     const LabelFamily family = labelFamily(style, activeType(), g != nullptr);
+-    const SDL_GamepadButtonLabel face = style == PromptStyle::Auto && g ? faceLabel(b) : familyFaceLabel(family, b);
+-    return buttonLabel(b, family, face);
++    // (noxcore-ally) The button that does `b`'s job (Layout): its name shown, so a prompt says which to press.
++    const PadButton on = physical(b);
++    const SDL_GamepadButtonLabel face = style == PromptStyle::Auto && g ? faceLabel(on) : familyFaceLabel(family, on);
++    return buttonLabel(on, family, face);
+ }
+ 
+ bool GamepadManager::isDown(PadButton b) const
+@@ -238,10 +240,11 @@ std::optional<PadEdge> GamepadManager::handleEvent(const SDL_Event& event)
+     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+         Pad* p = find(event.gbutton.which);
+-        const auto b = fromSdlButton(event.gbutton.button);
++        auto b = fromSdlButton(event.gbutton.button);
+         if (!p || !b) {
+             return std::nullopt;
+         }
++        b = physical(*b); // (noxcore-ally) the job it does under the Layout setting (FaceLayout)
+         const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+         p->down.set(static_cast<std::size_t>(*b), down);
+         if (down) {
+diff --git a/noxsdl/src/pad/gamepad_manager.hpp b/noxsdl/src/pad/gamepad_manager.hpp
+index 652747c..a3b0af6 100644
+--- a/noxsdl/src/pad/gamepad_manager.hpp
++++ b/noxsdl/src/pad/gamepad_manager.hpp
+@@ -93,6 +93,22 @@ public:
+     /// What `b` is called on the screen (pad_labels.hpp): `style`'s family, or (Auto) the active
+     /// pad's own labels; by place with no pad.
+     ButtonLabel label(PadButton b, PromptStyle style) const;
++    /// (noxcore-ally) The pad's own button that does `b`'s job under the Layout setting (FaceLayout): `b`
++    /// itself, or (RG353V) the bottom and right, the left and top face buttons swapped. Its own inverse,
++    /// so it also turns a pressed button into the job it does.
++    PadButton physical(PadButton b) const
++    {
++        if (settings_.layout != FaceLayout::RG353V) {
++            return b;
++        }
++        switch (b) {
++        case PadButton::South: return PadButton::East;
++        case PadButton::East: return PadButton::South;
++        case PadButton::West: return PadButton::North;
++        case PadButton::North: return PadButton::West;
++        default: return b;
++        }
++    }
+ 
+     /// The device in use: the mode chosen (the pad's only while one is connected).
+     InputDevice activeDevice() const { return device_; }
+diff --git a/noxsdl/src/pad/pad_bindings.cpp b/noxsdl/src/pad/pad_bindings.cpp
+index d63fb29..a905944 100644
+--- a/noxsdl/src/pad/pad_bindings.cpp
++++ b/noxsdl/src/pad/pad_bindings.cpp
+@@ -112,6 +112,7 @@ std::optional<bool> flag(std::string_view v)
+ constexpr std::string_view kAimNames[] = {"off", "weak", "normal", "strong"};
+ constexpr std::string_view kLockNames[] = {"held", "retarget"};
+ constexpr std::string_view kPromptNames[] = {"auto", "xbox", "playstation", "switch"};
++constexpr std::string_view kLayoutNames[] = {"standard", "rg353v"}; // (noxcore-ally) FaceLayout
+ 
+ /// A settings line read into `s`; false when `name` isn't a setting or its value doesn't read.
+ bool readSetting(PadSettings& s, std::string_view name, std::string_view value)
+@@ -144,6 +145,15 @@ bool readSetting(PadSettings& s, std::string_view name, std::string_view value)
+         }
+         return false;
+     }
++    if (sameName(name, "Layout")) { // (noxcore-ally)
++        for (std::size_t i = 0; i < std::size(kLayoutNames); ++i) {
++            if (sameName(value, kLayoutNames[i])) {
++                s.layout = static_cast<FaceLayout>(i);
++                return true;
++            }
++        }
++        return false;
++    }
+     if (sameName(name, "AimAssist")) {
+         for (std::size_t i = 0; i < std::size(kAimNames); ++i) {
+             if (sameName(value, kAimNames[i])) {
+@@ -176,7 +186,7 @@ bool readSetting(PadSettings& s, std::string_view name, std::string_view value)
+ bool isSettingName(std::string_view name)
+ {
+     for (const std::string_view n : {"DeadZone", "RightDeadZone", "OuterDeadZone", "TriggerThreshold", "RunThreshold",
+-                                     "AimAssist", "LockMode", "InvertY", "Rumble", "Prompts"}) {
++                                     "AimAssist", "LockMode", "InvertY", "Rumble", "Prompts", "Layout"}) {
+         if (sameName(name, n)) {
+             return true;
+         }
+@@ -328,6 +338,7 @@ PadConfig defaultPadConfig()
+     bind("Chat", B::DpadRight, true); // (the on-screen keyboard opens with the line)
+     bind("TeamChat", B::DpadLeft, true);
+     bind("ToggleConsole", B::RightStick, true);
++    bind("ScreenShot", B::RightStick); // (noxcore-arkos) R3: a screenshot (nox<n>.bmp in the game folder)
+     bind("MenuAccept", B::South);
+     bind("MenuBack", B::East);
+     bind("MenuBack", B::Start);
+@@ -419,6 +430,7 @@ std::string formatPadConfig(const PadConfig& c)
+     out += std::string("InvertY = ") + (s.invertY ? "1" : "0") + "\n";
+     out += std::string("Rumble = ") + (s.rumble ? "1" : "0") + "\n";
+     out += "Prompts = " + std::string(kPromptNames[static_cast<std::size_t>(s.prompts)]) + "\n";
++    out += "Layout = " + std::string(kLayoutNames[static_cast<std::size_t>(s.layout)]) + "\n"; // (noxcore-ally)
+     const std::string modifier(padButtonName(c.modifier().value_or(PadButton::LeftTrigger)));
+     for (const std::string_view action : allActionNames()) {
+         const auto mine = c.bindingsFor(action);
+diff --git a/noxsdl/src/pad/pad_bindings.hpp b/noxsdl/src/pad/pad_bindings.hpp
+index 9f570c4..f787cc0 100644
+--- a/noxsdl/src/pad/pad_bindings.hpp
++++ b/noxsdl/src/pad/pad_bindings.hpp
+@@ -114,6 +114,13 @@ enum class LockMode : std::uint8_t { WhileHeld, Retarget };
+ /// always one family's. Prompts = auto / xbox / playstation / switch.
+ enum class PromptStyle : std::uint8_t { Auto, Xbox, PlayStation, Switch };
+ 
++/// (noxcore-ally) Where the face buttons' jobs sit. Standard: as printed on an Xbox-style pad (A
++/// bottom). RG353V: as on the Anbernic RG353V, whose A is on the right - the bottom and right
++/// buttons trade jobs, and the left and top: the same hands on the ROG Ally as on the handheld.
++/// Swapped as the pad is read (GamepadManager), so the bindings, the file's and the remapping are
++/// as ever, and the prompts show the button that does it. Layout = standard / rg353v.
++enum class FaceLayout : std::uint8_t { Standard, RG353V };
++
+ /// RunThreshold's range: the left stick's tilt (past the dead zone) where its cursor point
+ /// reaches the server's run distance.
+ inline constexpr float kMinRunThreshold = 0.3f;
+@@ -133,6 +140,7 @@ struct PadSettings {
+     bool invertY = false; ///< InvertY: the right stick's up and down swapped
+     bool rumble = false;  ///< Rumble: off by default
+     PromptStyle prompts = PromptStyle::Auto; ///< Prompts: the buttons' names shown
++    FaceLayout layout = FaceLayout::Standard; ///< (noxcore-ally) Layout: the face buttons' jobs
+ 
+     bool operator==(const PadSettings&) const = default;
+ };
+diff --git a/noxsdl/src/pad/pad_game.cpp b/noxsdl/src/pad/pad_game.cpp
+index e7864b5..aaa967d 100644
+--- a/noxsdl/src/pad/pad_game.cpp
++++ b/noxsdl/src/pad/pad_game.cpp
+@@ -285,7 +285,12 @@ std::optional<pad::PadEdge> padEventFirst(App& app, SDL_Event& event)
+     // A menu, or a window that owns Escape (chat, the console), has the input: MenuBack's button is
+     // Escape there (each screen's own Escape; marked as the pad's: gui::padEscape); the D-pad, the
+     // other menu actions go on as the menus' nav events (padMenuInput, pad_menu.cpp).
+-    if (edge->down && padHasMenus(app) && app.padRouter.menuActions(edge->button).has(PadAction::MenuBack)) {
++    // (noxcore-arkos) The screens a button only skips - the logo movies, the legal screen, a chapter's
++    // picture - take MenuAccept's button (A) as Escape too: only B (MenuBack) did, which confused.
++    const bool skipScreen = (app.movie && app.movie->active()) || app.legal || (app.cinematics && app.cinematics->scrollOnly());
++    const auto menuActions = app.padRouter.menuActions(edge->button);
++    if (edge->down && (padHasMenus(app) || skipScreen) &&
++        (menuActions.has(PadAction::MenuBack) || (skipScreen && menuActions.has(PadAction::MenuAccept)))) {
+         app.padEscapes |= bit;
+         event = keyEvent(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, true);
+         event.key.which = gui::kPadKeyboard;
+diff --git a/noxsdl/src/pad/pad_glyphs.cpp b/noxsdl/src/pad/pad_glyphs.cpp
+index 571f637..f9284e7 100644
+--- a/noxsdl/src/pad/pad_glyphs.cpp
++++ b/noxsdl/src/pad/pad_glyphs.cpp
+@@ -135,7 +135,11 @@ void centredText(Font* font, const std::string& text, float cx, float cy, int si
+     const float w = font->measure(text, size);
+     const auto [top, bottom] = font->inkSpan(text, size);
+     const float middle = bottom > top ? (top + bottom) / 2 : font->lineHeight(size) / 2;
+-    font->draw(text, std::round(cx - w / 2), std::round(cy - middle), size, byte(c));
++    // (noxcore-arkos) Across by the ink too: the advance's side bearings put a lone letter off
++    // the disc's middle.
++    const auto [left, right] = font->inkSpanX(text, size);
++    const float across = right > left ? (left + right) / 2 : w / 2;
++    font->draw(text, std::round(cx - across), std::round(cy - middle), size, byte(c));
+ }
+ 
+ float boxWidth(Font* font, const ButtonLabel& l, float h)
+@@ -268,33 +272,90 @@ float drawGlyph(SDL_Renderer* r, Font* font, const ButtonLabel& l, float x, floa
+         shape::fill(r, pts, ink.fill);
+         shape::stroke(r, pts, edge, ink.ink);
+     };
++    // (noxcore-arkos) A PlayStation button: black, a light rim; its symbol's colour at the prompt's alpha.
++    const auto psInk = [&](SDL_FColor c) {
++        c.a *= ink.ink.a;
++        return c;
++    };
++    const auto psDisc = [&] {
++        shape::circlePoints(pts, cx, cy, h / 2 - edge / 2);
++        shape::fill(r, pts, SDL_FColor{0.06f, 0.06f, 0.07f, 0.95f * ink.ink.a});
++        shape::stroke(r, pts, edge, SDL_FColor{0.75f, 0.75f, 0.78f, 0.9f * ink.ink.a});
++    };
+     switch (l.glyph) {
+-    case Glyph::Round:
+-        disc();
+-        centredText(font, l.text, cx, cy, textSize(h, 0.62f), ink.ink);
++    case Glyph::Round: {
++        // (noxcore-arkos) A B X Y coloured (on the Ally: Xbox colours, below),
++        // a solid disc, a dark rim to stand out on any ground, the letter white (dark on
++        // yellow). The prompt's own alpha kept (dimmed prompts stay dimmed).
++        const auto coloured = [&](SDL_FColor face, SDL_FColor letter) {
++            const float a = ink.ink.a;
++            face.a *= a;
++            letter.a *= a;
++            // A thin light ring outside a dark rim: the button stands out on any ground.
++            // (B's letter sits half a pixel left of its middle, and text only goes on whole pixels:
++            // its disc moves the half pixel instead - shapes can, their edges blended.)
++            const float dx = l.text == "B" ? -0.5f : 0.0f;
++            shape::circlePoints(pts, cx + dx, cy, h / 2 - edge / 2);
++            shape::fill(r, pts, face);
++            shape::stroke(r, pts, edge, SDL_FColor{0.05f, 0.05f, 0.05f, 0.9f * a});
++            shape::circlePoints(pts, cx + dx, cy, h / 2 + edge * 0.35f);
++            shape::stroke(r, pts, std::max(1.0f, edge * 0.6f), SDL_FColor{0.92f, 0.92f, 0.92f, 0.75f * a});
++            // The letter with a one-pixel outline in the other tone (dark round white, light round dark).
++            const int size = textSize(h, 0.66f);
++            const float nudge = 0.0f;
++            // (A dark letter - Y's on yellow - keeps no halo: a light one washed the button out.)
++            const bool darkLetter = letter.r + letter.g + letter.b < 1.5f;
++            if (!darkLetter) {
++                const SDL_FColor outline{0, 0, 0, 0.85f * a};
++                for (const auto& [ox, oy] : {std::pair{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f},
++                                             {-1.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, 1.0f}}) {
++                    centredText(font, l.text, cx + nudge + ox, cy + oy, size, outline);
++                }
++            }
++            centredText(font, l.text, cx + nudge, cy, size, letter);
++        };
++        constexpr SDL_FColor white{1, 1, 1, 1}, dark{0.08f, 0.08f, 0.08f, 1};
++        // (noxcore-ally) Xbox colours, for the ROG Ally's Xbox-style pad: A green, B red, X blue, Y yellow.
++        // (The glyphs don't know the pad's family, so by letter: any A B X Y prompt gets these.)
++        if (l.text == "A") {
++            coloured({0.06f, 0.46f, 0.16f, 1}, white); // (a deeper green: the white A reads on it)
++        } else if (l.text == "B") {
++            coloured({0.84f, 0.04f, 0.04f, 1}, white); // (a pure, deep red: a whiter one read as pink)
++        } else if (l.text == "X") {
++            coloured({0.16f, 0.42f, 0.94f, 1}, white);
++        } else if (l.text == "Y") {
++            coloured({0.97f, 0.74f, 0.04f, 1}, dark); // (a deep, saturated yellow)
++        } else {
++            disc();
++            centredText(font, l.text, cx, cy, textSize(h, 0.62f), ink.ink);
++        }
+         break;
++    }
++    // (noxcore-arkos) A PlayStation pad's symbols in their own colours (cross blue, circle red,
++    // square pink, triangle green) on a black button with a light rim, as on the pad.
+     case Glyph::Cross: {
+-        disc();
++        psDisc();
+         const float a = h * 0.2f;
+-        shape::line(r, {cx - a, cy - a}, {cx + a, cy + a}, edge * 1.2f, ink.ink);
+-        shape::line(r, {cx - a, cy + a}, {cx + a, cy - a}, edge * 1.2f, ink.ink);
++        const SDL_FColor c = psInk({0.45f, 0.62f, 1.0f, 1});
++        shape::line(r, {cx - a, cy - a}, {cx + a, cy + a}, edge * 1.5f, c);
++        shape::line(r, {cx - a, cy + a}, {cx + a, cy - a}, edge * 1.5f, c);
+         break;
+     }
+     case Glyph::Circle:
+-        disc();
++        psDisc();
+         shape::circlePoints(pts, cx, cy, h * 0.22f);
+-        shape::stroke(r, pts, edge * 1.2f, ink.ink);
++        shape::stroke(r, pts, edge * 1.5f, psInk({1.0f, 0.35f, 0.38f, 1}));
+         break;
+     case Glyph::Square:
+-        disc();
+-        shape::roundBoxPoints(pts, cx - h * 0.2f, cy - h * 0.2f, h * 0.4f, h * 0.4f, 0);
+-        shape::stroke(r, pts, edge * 1.2f, ink.ink);
++        psDisc();
++        shape::roundBoxPoints(pts, cx - h * 0.19f, cy - h * 0.19f, h * 0.38f, h * 0.38f, 0);
++        shape::stroke(r, pts, edge * 1.5f, psInk({1.0f, 0.52f, 0.82f, 1}));
+         break;
+     case Glyph::Triangle: {
+-        disc();
++        psDisc();
+         const float t = h * 0.25f;
+         const std::array<SDL_FPoint, 3> tri{{{cx, cy - t}, {cx + t * 0.866f, cy + t * 0.5f}, {cx - t * 0.866f, cy + t * 0.5f}}};
+-        shape::stroke(r, tri, edge * 1.2f, ink.ink);
++        shape::stroke(r, tri, edge * 1.5f, psInk({0.25f, 0.88f, 0.70f, 1}));
+         break;
+     }
+     case Glyph::Place: {
+@@ -316,19 +377,38 @@ float drawGlyph(SDL_Renderer* r, Font* font, const ButtonLabel& l, float x, floa
+     case Glyph::Dpad: {
+         // The cross on a disc as the face buttons' (so it reads as a button on any art, never as
+         // a lone blob), the arm meant in the ink.
+-        disc();
+-        const float half = h * 0.36f, a = h * 0.26f;
+-        shape::roundBoxPoints(pts, cx - a / 2, cy - half, a, 2 * half, a * 0.2f);
+-        shape::fill(r, pts, ink.dim);
+-        shape::roundBoxPoints(pts, cx - half, cy - a / 2, 2 * half, a, a * 0.2f);
+-        shape::fill(r, pts, ink.dim);
++        // (noxcore-arkos) A real D-pad: the plus shape alone (no disc), a dark rim round it, the
++        // arm meant lit gold with an arrow pointing its way - readable at a handheld's sizes.
++        const float a = h * 0.36f;        // an arm's width
++        const float half = h * 0.5f - 1;  // centre to an arm's end
++        const float rim = std::max(1.0f, h * 0.08f);
++        const float round = a * 0.18f;
++        const SDL_FColor rimInk{0.02f, 0.02f, 0.02f, 0.9f * ink.ink.a};
++        const SDL_FColor padInk{0.36f, 0.35f, 0.34f, ink.ink.a};
++        const SDL_FColor armInk{1.0f, 0.78f, 0.18f, ink.ink.a};
++        const SDL_FColor arrowInk{0.10f, 0.07f, 0.02f, ink.ink.a};
++        const auto plus = [&](float grow, SDL_FColor c) {
++            shape::roundBoxPoints(pts, cx - a / 2 - grow, cy - half - grow, a + 2 * grow, 2 * (half + grow), round + grow);
++            shape::fill(r, pts, c);
++            shape::roundBoxPoints(pts, cx - half - grow, cy - a / 2 - grow, 2 * (half + grow), a + 2 * grow, round + grow);
++            shape::fill(r, pts, c);
++        };
++        plus(rim, rimInk);
++        plus(0, padInk);
++        // The arm meant, from the middle out, and its arrow.
++        float ax = 0, ay = 0; // the way it points
+         switch (l.button) {
+-        case PadButton::DpadUp: shape::roundBoxPoints(pts, cx - a / 2, cy - half, a, half - a / 2, a * 0.2f); break;
+-        case PadButton::DpadDown: shape::roundBoxPoints(pts, cx - a / 2, cy + a / 2, a, half - a / 2, a * 0.2f); break;
+-        case PadButton::DpadLeft: shape::roundBoxPoints(pts, cx - half, cy - a / 2, half - a / 2, a, a * 0.2f); break;
+-        default: shape::roundBoxPoints(pts, cx + a / 2, cy - a / 2, half - a / 2, a, a * 0.2f); break;
++        case PadButton::DpadUp: shape::roundBoxPoints(pts, cx - a / 2, cy - half, a, half, round); ay = -1; break;
++        case PadButton::DpadDown: shape::roundBoxPoints(pts, cx - a / 2, cy, a, half, round); ay = 1; break;
++        case PadButton::DpadLeft: shape::roundBoxPoints(pts, cx - half, cy - a / 2, half, a, round); ax = -1; break;
++        default: shape::roundBoxPoints(pts, cx, cy - a / 2, half, a, round); ax = 1; break;
+         }
+-        shape::fill(r, pts, ink.ink);
++        shape::fill(r, pts, armInk);
++        const float tipAt = half * 0.72f, baseAt = half * 0.28f, wing = a * 0.32f;
++        const SDL_FPoint tip{cx + ax * tipAt, cy + ay * tipAt};
++        const SDL_FPoint base{cx + ax * baseAt, cy + ay * baseAt};
++        const std::array<SDL_FPoint, 3> arrow{{tip, {base.x - ay * wing, base.y - ax * wing}, {base.x + ay * wing, base.y + ax * wing}}};
++        shape::fill(r, arrow, arrowInk);
+         break;
+     }
+     case Glyph::Box:
+diff --git a/noxsdl/src/pad/pad_glyphs.hpp b/noxsdl/src/pad/pad_glyphs.hpp
+index 36702e7..11dab2b 100644
+--- a/noxsdl/src/pad/pad_glyphs.hpp
++++ b/noxsdl/src/pad/pad_glyphs.hpp
+@@ -48,6 +48,9 @@ float drawGlyph(SDL_Renderer* r, Font* font, const ButtonLabel& label, float x,
+ /// A pair's least height (output pixels): the modifier's glyph, the "+" and the button's must read
+ /// as three things wherever the prompt is drawn small (a knob, a tab).
+ inline constexpr float kMinPairHeight = 16.0f;
++/// (noxcore-arkos) The HUD's and the inventory's pair prompts ("LT + View") drawn this much larger
++/// (a single button's 1.6): wider and taller, they'd crowd the slots and run off the screen's bottom.
++inline constexpr float kPadPairScale = 1.3f;
+ /// The height a prompt draws at for `h`: a pair's at least kMinPairHeight.
+ float promptHeight(const PromptLabels& prompt, float h);
+ /// A prompt (the modifier's glyph, a "+", the button's), as drawGlyph; 0 wide with no button.
+diff --git a/noxsdl/src/quickbar.cpp b/noxsdl/src/quickbar.cpp
+index b41770a..fbec06f 100644
+--- a/noxsdl/src/quickbar.cpp
++++ b/noxsdl/src/quickbar.cpp
+@@ -824,7 +824,12 @@ void stepFlight(App& app)
+         const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(0.001f, std::hypot(dx, dy));
+         f.step = {dx / len * speed, dy / len * speed};
+     }
+-    for (int n = 0; n < 2; ++n) {
++    // (noxcore-arkos) Two trail sparks a step, as the game's: one here, the other halfway to the next step
++    // (drawFlight) - at 60 FPS one appears every drawn frame instead of two every other frame. Not drawn
++    // halfway (30 FPS): both here.
++    const int now = f.halfSparked ? 1 : 2;
++    f.halfSparked = false;
++    for (int n = 0; n < now; ++n) {
+         const int timer = p.rand(2, 4);
+         const int size = p.rand(1, 2);
+         const int y = static_cast<int>(f.pos.y) + p.rand(0, 0x1E);
+@@ -862,8 +867,24 @@ void drawFlight(App& app)
+         return;
+     }
+     const float s = Hud::scale(app.camera.viewWidth, app.camera.viewHeight);
+-    const SDL_FRect dst{(app.flight->pos.x + sp->offsetX) * s, (app.flight->pos.y + sp->offsetY) * s, sp->width * s,
+-                        sp->height * s};
++    // (noxcore-arkos) Stepped at 30 a second (stepFlight, by clockFrame): drawn as far along its step as the
++    // clock is past it, so at 60 FPS it glides instead of moving every other frame.
++    // (From the clock frame it was last stepped on, flightFrame: measured from the clock's own last frame, a frame
++    // whose step came just before the clock turned over was drawn a step back - a double image.)
++    const double clock = static_cast<double>(SDL_GetTicksNS()) * 30.0 / 1e9;
++    const float between = app.flight->burst ? static_cast<float>(std::clamp(clock - static_cast<double>(app.flightFrame), 0.0, 1.0)) : 0.0f;
++    const float fx = app.flight->pos.x + app.flight->step.x * between;
++    const float fy = app.flight->pos.y + app.flight->step.y * between;
++    if (app.flight->burst && between >= 0.5f && !app.flight->halfSparked && app.book) {
++        // The step's second trail spark, halfway (stepFlight threw the first).
++        auto& p = app.book->particles;
++        const int timer = p.rand(2, 4);
++        const int size = p.rand(1, 2);
++        p.add(app.flight->ability ? 3 : 0, static_cast<int>(fx) + p.rand(0, 0x1E), static_cast<int>(fy) + p.rand(0, 0x1E), 0, 0, 0,
++              size, timer, 1, true);
++        app.flight->halfSparked = true;
++    }
++    const SDL_FRect dst{(fx + sp->offsetX) * s, (fy + sp->offsetY) * s, sp->width * s, sp->height * s};
+     app.sprites->render(*sp, nullptr, dst);
+ }
+ 
+diff --git a/noxsdl/src/screen_particles.cpp b/noxsdl/src/screen_particles.cpp
+index 04cfa51..8160bb7 100644
+--- a/noxsdl/src/screen_particles.cpp
++++ b/noxsdl/src/screen_particles.cpp
+@@ -195,7 +195,7 @@ void ScreenParticles::shellPointer(SDL_Point mouse, bool pressed, const std::fun
+ }
+ 
+ void ScreenParticles::draw(SDL_Renderer* renderer, std::uint32_t frame, float scale, float offsetX, float offsetY,
+-                           float width, float height, bool glow)
++                           float width, float height, bool glow, float between)
+ {
+     if (frame_ == 0 || frame < frame_) {
+         frame_ = frame;
+@@ -225,20 +225,35 @@ void ScreenParticles::draw(SDL_Renderer* renderer, std::uint32_t frame, float sc
+     camera.y = -offsetY / scale + static_cast<float>(outH) / (2 * scale);
+     SDL_Texture* tex = glow ? glowTexture(renderer) : nullptr;
+     const bool smooth = fxdraw::smoothOn();
+-    for (const auto& s : sparks_) {
+-        const auto& c = kColors[static_cast<std::size_t>(s.kind)];
+-        // Smooth drawing takes the exact position; the exe's shapes sit on whole pixels.
+-        const float x = smooth ? static_cast<float>(s.x) / 65536.0f : static_cast<float>(s.x >> 16);
+-        const float y = smooth ? static_cast<float>(s.y) / 65536.0f : static_cast<float>(s.y >> 16);
+-        if (tex && s.size > 0) {
+-            // The glow: size + 4 round, intensity size x 32, added on.
+-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+-            fxdraw::glow(renderer, camera, tex, x, y, c.glow, static_cast<float>(s.size + 4), s.size * 32);
++    // Smooth drawing takes the exact position; the exe's shapes sit on whole pixels.
++    // (noxcore-arkos) `between` of the way to its next step (its velocity, gravity's pull too).
++    const auto at = [&](const Spark& s) {
++        const float bx = static_cast<float>(s.x) + static_cast<float>(s.vx) * between;
++        const float by = static_cast<float>(s.y) + (static_cast<float>(s.vy) + static_cast<float>(s.gravity) * between) * between;
++        return SDL_FPoint{smooth ? bx / 65536.0f : std::floor(bx / 65536.0f), smooth ? by / 65536.0f : std::floor(by / 65536.0f)};
++    };
++    // (noxcore-arkos) All the glows, then all the points: drawn spark by spark, the blend and the drawing
++    // kind changed twice a spark, so the renderer couldn't batch them - a spellbook award's burst (600
++    // sparks, their trails up to 2048) was thousands of GPU draws, a 35 ms frame. In two runs each is a
++    // batch. (A point now sits over a later spark's glow instead of under it: not to be seen.)
++    if (tex) {
++        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
++        for (const auto& s : sparks_) {
++            if (s.size > 0) {
++                // The glow: size + 4 round, intensity size x 32, added on.
++                const SDL_FPoint p = at(s);
++                fxdraw::glow(renderer, camera, tex, p.x, p.y, kColors[static_cast<std::size_t>(s.kind)].glow,
++                             static_cast<float>(s.size + 4), s.size * 32);
++            }
+         }
++    }
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    for (const auto& s : sparks_) {
+         // The point (drawPointMB), size / 2.
+-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++        const auto& c = kColors[static_cast<std::size_t>(s.kind)];
++        const SDL_FPoint p = at(s);
+         SDL_SetRenderDrawColor(renderer, c.point.r, c.point.g, c.point.b, 255);
+-        fxdraw::point(renderer, camera, x, y, s.size >> 1);
++        fxdraw::point(renderer, camera, p.x, p.y, s.size >> 1);
+     }
+     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+ }
+diff --git a/noxsdl/src/screen_particles.hpp b/noxsdl/src/screen_particles.hpp
+index a9f3cea..3a655cc 100644
+--- a/noxsdl/src/screen_particles.hpp
++++ b/noxsdl/src/screen_particles.hpp
+@@ -43,8 +43,10 @@ public:
+ 
+     /// Moves them on to `frame` (30 a second) and draws them: game pixel (x, y) at output
+     /// (offsetX + x * scale, offsetY + y * scale), on a screen `width` x `height` game pixels.
++    /// (noxcore-arkos) `between`: how far (0-1) the clock is past `frame` toward the next: each spark drawn
++    /// that far along its velocity, so at 60 FPS it moves every drawn frame, not every other.
+     void draw(SDL_Renderer* renderer, std::uint32_t frame, float scale, float offsetX, float offsetY, float width,
+-              float height, bool glow);
++              float height, bool glow, float between = 0.0f);
+ 
+     /// One frame of the shell pointer's sparks (the shell's main loop), the mouse at `mouse` in the menus'
+     /// 640 x 480 pixels with the left button `pressed`; `boom` plays ShellMouseBoom with a press's
+diff --git a/noxsdl/src/spellbook.cpp b/noxsdl/src/spellbook.cpp
+index 32ae372..e5b7878 100644
+--- a/noxsdl/src/spellbook.cpp
++++ b/noxsdl/src/spellbook.cpp
+@@ -646,7 +646,12 @@ void Spellbook::draw(SDL_Renderer* renderer, const BookContext& ctx, int w, int
+ {
+     const float s = Hud::scale(w, h);
+     lastHeight_ = static_cast<int>(static_cast<float>(h) / s);
+-    particles.draw(renderer, ctx.frame, s, 0, 0, static_cast<float>(w) / s, static_cast<float>(h) / s, true);
++    // (noxcore-arkos) ctx.frame is clockFrame (30 a second): how far the clock is into it, for the sparks' in-between.
++    // (From ctx.frame, what the sparks are stepped to: measured from the clock's own frame, one whose context was
++    // made just before the clock turned over was drawn a step back.)
++    const double clock = static_cast<double>(SDL_GetTicksNS()) * 30.0 / 1e9;
++    const float between = static_cast<float>(std::clamp(clock - static_cast<double>(ctx.frame), 0.0, 1.0));
++    particles.draw(renderer, ctx.frame, s, 0, 0, static_cast<float>(w) / s, static_cast<float>(h) / s, true, between);
+     if (!open_) {
+         return;
+     }
+diff --git a/noxsdl/src/text.cpp b/noxsdl/src/text.cpp
+index 3b4fc31..d82898c 100644
+--- a/noxsdl/src/text.cpp
++++ b/noxsdl/src/text.cpp
+@@ -230,6 +230,24 @@ std::pair<float, float> Font::inkSpan(std::string_view utf8, int pixelSize)
+     return {top, bottom};
+ }
+ 
++std::pair<float, float> Font::inkSpanX(std::string_view utf8, int pixelSize)
++{
++    Face& f = face(pixelSize);
++    float pen = 0, left = 0, right = 0;
++    bool any = false;
++    for (std::size_t pos = 0; pos < utf8.size();) {
++        const Glyph& g = glyph(f, nextCodepoint(utf8, pos));
++        if (g.page && g.source.w > 0) {
++            const float l = std::round(pen) + g.offsetX;
++            left = any ? std::min(left, l) : l;
++            right = any ? std::max(right, l + g.source.w) : l + g.source.w;
++            any = true;
++        }
++        pen += g.advance;
++    }
++    return {left, right};
++}
++
+ float Font::linePerEm()
+ {
+     return onGameCell_ ? (cell_.rows + 1) / cell_.rows : lineHeight(100) / 100.0f;
+diff --git a/noxsdl/src/text.hpp b/noxsdl/src/text.hpp
+index ae35a97..b61f93f 100644
+--- a/noxsdl/src/text.hpp
++++ b/noxsdl/src/text.hpp
+@@ -109,6 +109,9 @@ public:
+     /// (noxcpp) How far below a line's top a string's ink starts and ends (its glyphs' drawn pixels),
+     /// for centring a short label on a point in any face; {0, 0} for no ink.
+     std::pair<float, float> inkSpan(std::string_view utf8, int pixelSize);
++    /// (noxcore-arkos) The ink's left and right edges from the pen's start (whole-pixel pen, as
++    /// drawn): a letter centred by its ink, not its advance (the button glyphs').
++    std::pair<float, float> inkSpanX(std::string_view utf8, int pixelSize);
+     /// The pixel size whose lines are `gamePixels` game pixels tall at `scale` screen pixels a
+     /// game pixel (rounded), at least `least`: the windows' text sizes. On the game's cell a
+     /// default.fnt line (10) is its 9 rows at `scale`, a large.fnt one (16) its 15.
