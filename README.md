@@ -16,7 +16,15 @@ is the easiest).
 The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 [Nox-RG353V-Portmaster](https://github.com/retrogameworld/Nox-RG353V-Portmaster).
 
-## What's new in v1.0.0 (2026-12-06)
+## What's new in v1.0.1 (2026-12-09)
+- **NoX Core of 2026-12-08** (`46b8d1b`) merged in: 16 upstream changes since `b4cbba9`, among them Simplified
+  Chinese, Korean and Russian game text on any install, the language files in one sectioned format (the zip's
+  `lang/` is the new one), the Han fonts for Chinese, faster server and client lookups, map sound loops found by every
+  search, Replays on Multiplay's screen, a black start-up until the legal screen. Every change of this fork is kept.
+  NoX Core's in-client updater stays off (it needs an official release's `updateloc.txt`), so it never replaces
+  this build with NoX Core's own.
+
+## v1.0.0 (2026-12-06)
 - First release: NoX Core of 2026-12-04 (`b4cbba9`) with everything in [Differences from NoX Core](#differences-from-nox-core),
   tested on the ROG Ally X (Windows 11, 1920 x 1080 @ 120 Hz, built-in controller).
 
@@ -49,7 +57,7 @@ Controller screens.
 - Optional, recommended: **NoX Core's HD image pack** (`video_hd.nxp`) from [noxhub.net](https://noxhub.net/).
 
 ## Setup
-1. Download **NoxRogAllyX_Windows_v1.0.0.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
+1. Download **NoxRogAllyX_Windows_v1.0.1.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
    and unzip it anywhere, e.g. `C:\Games\NoxRogAllyX`.
 2. Add the game, one of two ways:
    - **Copy** your Nox folder's game files into it (`gamedata.bin`, `thing.bin`, `video.bag`, `maps`, `music`,
@@ -131,12 +139,9 @@ What changed is in [CHANGELOG.md](CHANGELOG.md) and "What's new" at the top of t
 - NoX Core's HD movies (FFmpeg) are not in this build; the original movies play.
 - The menus themselves are still the original's 640 x 480 screens; only their background is widened.
 
-## Planned
-- NoX Core's newer changes (after 2026-12-04) merged in.
-
 ## How it works (short)
 Every change is marked in the source with `(noxcore-arkos)` (shared with the RG353V version) or `(noxcore-ally)`
-(new here). The full difference from NoX Core is [`source/rogallyx/changes-vs-noxcore-b4cbba9.patch`](source/rogallyx/changes-vs-noxcore-b4cbba9.patch).
+(new here). The full difference from NoX Core is [`source/rogallyx/changes-vs-noxcore-46b8d1b.patch`](source/rogallyx/changes-vs-noxcore-46b8d1b.patch).
 - **Starting clean** (`main.cpp`): the window is created hidden and shown on the first frame, after loading and
   with Display applied. SDL makes a hidden window fullscreen as it's shown.
 - **Fullscreen at the best mode** (`app_settings.cpp`): SDL's list of the display's modes, largest then fastest

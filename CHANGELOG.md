@@ -2,6 +2,15 @@
 
 What changed in each release of Nox for the ROG Ally X (a Windows handheld fork of NoX Core). The newest is at the top.
 
+## v1.0.1 (2026-12-09)
+- **NoX Core of 2026-12-08** (`46b8d1b`) merged in: 16 upstream changes since `b4cbba9`, among them Simplified
+  Chinese, Korean and Russian game text on any install, the language files in one sectioned format (the zip's
+  `lang/` is the new one), the Han fonts for Chinese, faster server and client lookups, map sound loops found by every
+  search, Replays on Multiplay's screen, a black start-up until the legal screen. The one overlap with this fork's
+  changes (the start of the event handler: the volume buttons, NoX Core's new update-check skip) keeps both.
+  NoX Core's in-client updater stays off (it needs an official release's `updateloc.txt`, not in this zip). The
+  changes patch is now `changes-vs-noxcore-46b8d1b.patch`. Tested on the ROG Ally X.
+
 ## v1.0.0 (2026-12-06)
 First release: NoX Core of 2026-12-04 (`b4cbba9`) for the ASUS ROG Ally X and other Windows handhelds, tested on the
 ROG Ally X (Windows 11, 1920 x 1080 @ 120 Hz, built-in controller).

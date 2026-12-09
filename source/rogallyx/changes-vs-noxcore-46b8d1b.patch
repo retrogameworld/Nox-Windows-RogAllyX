@@ -41,10 +41,10 @@ index 7b87dfa..7a900d5 100644
  #endif
  }
 diff --git a/noxsdl/src/app.hpp b/noxsdl/src/app.hpp
-index 3edd27e..62da22c 100644
+index 03cadbc..b9e0902 100644
 --- a/noxsdl/src/app.hpp
 +++ b/noxsdl/src/app.hpp
-@@ -873,6 +873,7 @@ struct App {
+@@ -877,6 +877,7 @@ struct App {
          SDL_FPoint pos{}, step{}, target{};
          std::uint32_t frames = 0; ///< client frames (30 a second) since it started
          bool burst = false;
@@ -53,10 +53,10 @@ index 3edd27e..62da22c 100644
      std::optional<AwardFlight> flight;
      /// The quiet ability awards (MSG_REPORT_ABILITY_AWARD without 0x80, which fill no slot) the
 diff --git a/noxsdl/src/app_settings.cpp b/noxsdl/src/app_settings.cpp
-index a9d747b..54285b2 100644
+index ea5b39c..b72794b 100644
 --- a/noxsdl/src/app_settings.cpp
 +++ b/noxsdl/src/app_settings.cpp
-@@ -339,8 +339,24 @@ void applyDisplay(App& app)
+@@ -347,8 +347,24 @@ void applyDisplay(App& app)
          ok = SDL_SetWindowFullscreen(app.window, false);
      } else {
          const SDL_DisplayMode* mode = nullptr;
@@ -108,7 +108,7 @@ index 83d37ab..bd869a9 100644
  }
  
 diff --git a/noxsdl/src/audio.hpp b/noxsdl/src/audio.hpp
-index e2cc1f9..e186540 100644
+index 6a41727..6fe826c 100644
 --- a/noxsdl/src/audio.hpp
 +++ b/noxsdl/src/audio.hpp
 @@ -32,6 +32,8 @@
@@ -159,7 +159,7 @@ index e2cc1f9..e186540 100644
      }
      /// Speech (playDialogFile): dialog\<name>.wav; stopDialog fades it out.
      void dialog(std::string name, int volume = 100);
-@@ -174,6 +202,13 @@ private:
+@@ -177,6 +205,13 @@ private:
      GameSounds sounds_; ///< (the engine reads its table)
      nox::audio::SoundEngine engine_;
      nox::audio::MusicPlayer music_;
@@ -403,10 +403,10 @@ index 0ae82dc..0742365 100644
      app.summon->setSound([&app](std::uint32_t id) { uiSound(app, id); });
      startBook(app);
 diff --git a/noxsdl/src/gui.cpp b/noxsdl/src/gui.cpp
-index 351db38..4cd2a7b 100644
+index d342fb5..1351dd2 100644
 --- a/noxsdl/src/gui.cpp
 +++ b/noxsdl/src/gui.cpp
-@@ -452,10 +452,20 @@ void Gui::drawNav(Painter& p)
+@@ -461,10 +461,20 @@ void Gui::drawNav(Painter& p)
      if (!f || std::ranges::find(candidates, f) == candidates.end()) {
          return;
      }
@@ -450,10 +450,10 @@ index 2e71ad1..f000cf8 100644
  
      // ---- the quickbar (quickBarCreate)
 diff --git a/noxsdl/src/inventory.cpp b/noxsdl/src/inventory.cpp
-index 3620506..021f32e 100644
+index b778174..d58e4e1 100644
 --- a/noxsdl/src/inventory.cpp
 +++ b/noxsdl/src/inventory.cpp
-@@ -654,8 +654,11 @@ void Inventory::draw(SDL_Renderer* r, const nox::client::World& world, std::uint
+@@ -657,8 +657,11 @@ void Inventory::draw(SDL_Renderer* r, const nox::client::World& world, std::uint
              return false;
          }
          static const pad::GlyphInk ink{{1, 1, 1, 1}, {0.05f, 0.04f, 0.03f, 0.85f}, {0.55f, 0.52f, 0.48f, 1}};
@@ -466,7 +466,7 @@ index 3620506..021f32e 100644
          return true;
      };
      // Ammo and charges (ours, not the game's blue): white and bold, the font drawn twice a pixel
-@@ -1218,6 +1221,11 @@ bool Inventory::mouseUp(float x, float y, int w, int h, const nox::client::World
+@@ -1221,6 +1224,11 @@ bool Inventory::mouseUp(float x, float y, int w, int h, const nox::client::World
              toggleIdentify();
              return true;
          }
@@ -478,7 +478,7 @@ index 3620506..021f32e 100644
          return state_ == 2 && contains(x, y, w, h);
      }
      const Drag d = *drag_;
-@@ -1557,6 +1565,10 @@ bool Inventory::padAccept(const PadSpot& spot, int w, int h, SDL_Point ground, c
+@@ -1560,6 +1568,10 @@ bool Inventory::padAccept(const PadSpot& spot, int w, int h, SDL_Point ground, c
              toggleIdentify(); // the magnifier
              return true;
          }
@@ -490,7 +490,7 @@ index 3620506..021f32e 100644
      case PadSpotKind::Journal:
      case PadSpotKind::Secondary:
 diff --git a/noxsdl/src/inventory.hpp b/noxsdl/src/inventory.hpp
-index 0d2001c..55730f3 100644
+index 1feaecc..015d0c6 100644
 --- a/noxsdl/src/inventory.hpp
 +++ b/noxsdl/src/inventory.hpp
 @@ -128,6 +128,9 @@ public:
@@ -503,7 +503,7 @@ index 0d2001c..55730f3 100644
      /// The drag's cancel (Gui_CancelDragAndDrop's): a thing dragged from a cell put back at its
      /// stack's end; the drag over.
      void cancelDrag();
-@@ -339,7 +342,8 @@ private:
+@@ -342,7 +345,8 @@ private:
      std::map<std::uint16_t, std::uint32_t> filed_;
      /// clientSetAltWeapon(0) (the client's secondary weapon none, the server told).
      std::function<void()> clearSecondary_;
@@ -514,10 +514,10 @@ index 0d2001c..55730f3 100644
      int scroll_ = 0;      ///< tray scroll in pixels, 0-850
      std::uint32_t lastFrame_ = 0;
 diff --git a/noxsdl/src/main.cpp b/noxsdl/src/main.cpp
-index ff4260f..7620e32 100644
+index 637b796..e47b4e7 100644
 --- a/noxsdl/src/main.cpp
 +++ b/noxsdl/src/main.cpp
-@@ -180,6 +180,9 @@ void syncLiveMap(App& app)
+@@ -181,6 +181,9 @@ void syncLiveMap(App& app)
      if (client.mapName().empty() || client.mapLoads() == app.liveMapLoads) {
          return;
      }
@@ -527,7 +527,7 @@ index ff4260f..7620e32 100644
      const auto path = app.live->mapPath();
      if (!path) {
          return; // still downloading
-@@ -282,6 +285,14 @@ void speech(App& app)
+@@ -283,6 +286,14 @@ void speech(App& app)
      if (!app.audio || !app.live || !app.strings) {
          return;
      }
@@ -542,7 +542,7 @@ index ff4260f..7620e32 100644
      const auto& world = app.live->client().world();
      std::string id;
      if (world.dialog().open) {
-@@ -767,8 +778,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
+@@ -773,8 +784,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
          SDL_Log("SDL_Init failed: %s", SDL_GetError());
          return SDL_APP_FAILURE;
      }
@@ -555,7 +555,7 @@ index ff4260f..7620e32 100644
      app->window = SDL_CreateWindow("NoX Core", opts.width, opts.height, flags);
      if (!app->window) {
          SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
-@@ -1285,6 +1298,15 @@ void pressWithHand(App& app, std::uint32_t code, Act act)
+@@ -1293,6 +1306,15 @@ void pressWithHand(App& app, std::uint32_t code, Act act)
  SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
  {
      auto* app = static_cast<App*>(appstate);
@@ -568,10 +568,10 @@ index ff4260f..7620e32 100644
 +         event->key.key == SDLK_MUTE)) {
 +        return SDL_APP_CONTINUE;
 +    }
-     // (noxcpp) The game controllers first: the pads kept, the device in use; a pad button's edge
-     // for the bindings below (or, with a menu up, its MenuBack as Escape: the event is that key's).
-     const std::optional<pad::PadEdge> padEdge = padEventFirst(*app, *event);
-@@ -1893,6 +1915,61 @@ void layoutView(App& app, bool embedded)
+     // ((noxcpp) Escape, or the pad's B or Start, skips the update check's wait: told from the event as
+     // SDL gave it, before the pads' layer below makes it another or nobody's.)
+     const bool skipsUpdateWait = updateWaitSkips(*app, *event);
+@@ -1913,6 +1935,61 @@ void layoutView(App& app, bool embedded)
  
  /// A frame of the menus (out of a game): --mouse-script's steps, a movie or the legal screen, the
  /// menus and Options with the pointer's sparks, presented (a --screenshot run's shot once due).
@@ -633,7 +633,7 @@ index ff4260f..7620e32 100644
  SDL_AppResult menusFrame(App& app, bool shotReady)
  {
      while (!app.mouseScript.empty() && SDL_GetTicks() >= app.mouseScript.front().atMs) {
-@@ -1946,8 +2023,10 @@ SDL_AppResult menusFrame(App& app, bool shotReady)
+@@ -1969,8 +2046,10 @@ SDL_AppResult menusFrame(App& app, bool shotReady)
      SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
      SDL_RenderClear(app.renderer);
      if (app.legal) {
@@ -643,8 +643,8 @@ index ff4260f..7620e32 100644
 +        drawWideMenuBackground(app, 0); // (noxcore-ally) the main menu's 16:9 picture
          app.menus->draw(app.renderer, app.camera.viewWidth, app.camera.viewHeight);
      }
-     if (app.options) {
-@@ -2786,6 +2865,16 @@ void runConsoleScript(App& app)
+     if (const auto notice = updateWaitNotice(app, SDL_GetTicks())) {
+@@ -2817,6 +2896,16 @@ void runConsoleScript(App& app)
  SDL_AppResult SDL_AppIterate(void* appstate)
  {
      auto* app = static_cast<App*>(appstate);
@@ -661,7 +661,7 @@ index ff4260f..7620e32 100644
      LocalHost::pumpRetired(); // (hosts that left their game, gone once their players acked)
      tickHost(*app);
      checkSession(*app); // (a map editor session's client side)
-@@ -2965,7 +3054,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
+@@ -2997,7 +3086,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
                      app->audio->cue(cue);
                  }
              }
@@ -680,10 +680,10 @@ index ff4260f..7620e32 100644
              for (const auto& cue : client.takeAudio()) { // silent: the gestures still show
                  if (cue.kind == nox::client::AudioCue::Kind::SpellChant && app->chant) {
 diff --git a/noxsdl/src/menus.cpp b/noxsdl/src/menus.cpp
-index 997edf0..55d8c84 100644
+index 996edb5..5df2db7 100644
 --- a/noxsdl/src/menus.cpp
 +++ b/noxsdl/src/menus.cpp
-@@ -480,6 +480,21 @@ void Menus::enter(State s)
+@@ -483,6 +483,21 @@ void Menus::enter(State s)
          const std::string campaign = solo_ ? soloCampaignTitle() : std::string();
          // (In the strip the places use: a solo screen has no places.)
          addCampaignLine(def, campaign, kCharPlacesRect.x, kCharPlacesRect.y, kCharPlacesRect.w, kCharPlacesRect.h);
@@ -1176,10 +1176,10 @@ index 32ae372..e5b7878 100644
          return;
      }
 diff --git a/noxsdl/src/text.cpp b/noxsdl/src/text.cpp
-index 3b4fc31..d82898c 100644
+index e17f4cb..b808987 100644
 --- a/noxsdl/src/text.cpp
 +++ b/noxsdl/src/text.cpp
-@@ -230,6 +230,24 @@ std::pair<float, float> Font::inkSpan(std::string_view utf8, int pixelSize)
+@@ -273,6 +273,24 @@ std::pair<float, float> Font::inkSpan(std::string_view utf8, int pixelSize)
      return {top, bottom};
  }
  
@@ -1205,10 +1205,10 @@ index 3b4fc31..d82898c 100644
  {
      return onGameCell_ ? (cell_.rows + 1) / cell_.rows : lineHeight(100) / 100.0f;
 diff --git a/noxsdl/src/text.hpp b/noxsdl/src/text.hpp
-index ae35a97..b61f93f 100644
+index ea0161e..51f0728 100644
 --- a/noxsdl/src/text.hpp
 +++ b/noxsdl/src/text.hpp
-@@ -109,6 +109,9 @@ public:
+@@ -133,6 +133,9 @@ public:
      /// (noxcpp) How far below a line's top a string's ink starts and ends (its glyphs' drawn pixels),
      /// for centring a short label on a point in any face; {0, 0} for no ink.
      std::pair<float, float> inkSpan(std::string_view utf8, int pixelSize);

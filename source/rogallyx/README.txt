@@ -1,4 +1,4 @@
-Nox for the ROG Ally X - a NoX Core fork for Windows handhelds - v1.0.0
+Nox for the ROG Ally X - a NoX Core fork for Windows handhelds - v1.0.1
 ===========================================================================
 
 NoX Core is a modern open-source client for Nox (Westwood Studios, 2000), made by MordenTral and the
