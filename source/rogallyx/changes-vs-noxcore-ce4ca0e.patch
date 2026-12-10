@@ -40,18 +40,6 @@ index 7b87dfa..7a900d5 100644
      return buf;
  #endif
  }
-diff --git a/noxsdl/src/app.hpp b/noxsdl/src/app.hpp
-index 03cadbc..b9e0902 100644
---- a/noxsdl/src/app.hpp
-+++ b/noxsdl/src/app.hpp
-@@ -877,6 +877,7 @@ struct App {
-         SDL_FPoint pos{}, step{}, target{};
-         std::uint32_t frames = 0; ///< client frames (30 a second) since it started
-         bool burst = false;
-+        bool halfSparked = true; ///< (noxcore-arkos) this step's second trail spark thrown halfway (drawFlight)
-     };
-     std::optional<AwardFlight> flight;
-     /// The quiet ability awards (MSG_REPORT_ABILITY_AWARD without 0x80, which fill no slot) the
 diff --git a/noxsdl/src/app_settings.cpp b/noxsdl/src/app_settings.cpp
 index ea5b39c..b72794b 100644
 --- a/noxsdl/src/app_settings.cpp
@@ -370,26 +358,25 @@ index 4f968e2..daea5c7 100644
      static_assert(dropRow(kUseDrop) == 0 && sliderRow(0) == 1 && dropRow(0) == 1 + kSliderCount);
      for (std::size_t i = 0; i < labels.size(); ++i) {
 diff --git a/noxsdl/src/game_cursor.cpp b/noxsdl/src/game_cursor.cpp
-index fa1ca67..a909d80 100644
+index 18e048c..e2f972e 100644
 --- a/noxsdl/src/game_cursor.cpp
 +++ b/noxsdl/src/game_cursor.cpp
-@@ -203,6 +203,11 @@ void drawCursor(App& app, CursorType type, float scale)
+@@ -207,6 +207,10 @@ void drawCursor(App& app, CursorType type, float scale)
          }
+     } else if (!app.cursor || (!app.testMouse && SDL_GetMouseFocus() != app.window)) {
          return;
-     }
-+    // (noxcore-arkos) The question with no mouse connected (a handheld's own controls): no pointer,
-+    // which would sit at its start in the top left.
-+    if (padModeAsking(app) && !app.testMouse && !SDL_HasMouse()) {
++    } else if (padModeAsking(app) && !app.testMouse && !SDL_HasMouse()) {
++        // (noxcore-arkos) The question with no mouse connected (a handheld's own controls): no pointer,
++        // which would sit at its start in the top left.
 +        return;
-+    }
-     if (!app.cursor || (!app.testMouse && SDL_GetMouseFocus() != app.window)) {
-         return;
+     } else if (gameInPanel(app) && !app.playTestCaptured) {
+         return; // (a play-test in the editor's Map panel, the mouse the editor's: its pointer the system's)
      }
 diff --git a/noxsdl/src/game_session.cpp b/noxsdl/src/game_session.cpp
-index 0ae82dc..0742365 100644
+index 3d5a581..5db4352 100644
 --- a/noxsdl/src/game_session.cpp
 +++ b/noxsdl/src/game_session.cpp
-@@ -758,6 +758,12 @@ void setUpLiveSession(App& app, const std::string& host)
+@@ -763,6 +763,12 @@ void setUpLiveSession(App& app, const std::string& host)
                                                  app.font.get());
      app.inventory->setSound([&app](std::uint32_t id) { uiSound(app, id); });
      app.inventory->setClearSecondary([&app] { app.live->client().setSecondaryWeapon(0); });
@@ -514,10 +501,10 @@ index 1feaecc..015d0c6 100644
      int scroll_ = 0;      ///< tray scroll in pixels, 0-850
      std::uint32_t lastFrame_ = 0;
 diff --git a/noxsdl/src/main.cpp b/noxsdl/src/main.cpp
-index 637b796..e47b4e7 100644
+index de71fd9..9206a27 100644
 --- a/noxsdl/src/main.cpp
 +++ b/noxsdl/src/main.cpp
-@@ -181,6 +181,9 @@ void syncLiveMap(App& app)
+@@ -182,6 +182,9 @@ void syncLiveMap(App& app)
      if (client.mapName().empty() || client.mapLoads() == app.liveMapLoads) {
          return;
      }
@@ -527,7 +514,7 @@ index 637b796..e47b4e7 100644
      const auto path = app.live->mapPath();
      if (!path) {
          return; // still downloading
-@@ -283,6 +286,14 @@ void speech(App& app)
+@@ -284,6 +287,14 @@ void speech(App& app)
      if (!app.audio || !app.live || !app.strings) {
          return;
      }
@@ -542,7 +529,7 @@ index 637b796..e47b4e7 100644
      const auto& world = app.live->client().world();
      std::string id;
      if (world.dialog().open) {
-@@ -773,8 +784,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
+@@ -774,8 +785,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
          SDL_Log("SDL_Init failed: %s", SDL_GetError());
          return SDL_APP_FAILURE;
      }
@@ -555,7 +542,7 @@ index 637b796..e47b4e7 100644
      app->window = SDL_CreateWindow("NoX Core", opts.width, opts.height, flags);
      if (!app->window) {
          SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
-@@ -1293,6 +1306,15 @@ void pressWithHand(App& app, std::uint32_t code, Act act)
+@@ -1294,6 +1307,15 @@ void pressWithHand(App& app, std::uint32_t code, Act act)
  SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
  {
      auto* app = static_cast<App*>(appstate);
@@ -571,7 +558,7 @@ index 637b796..e47b4e7 100644
      // ((noxcpp) Escape, or the pad's B or Start, skips the update check's wait: told from the event as
      // SDL gave it, before the pads' layer below makes it another or nobody's.)
      const bool skipsUpdateWait = updateWaitSkips(*app, *event);
-@@ -1913,6 +1935,61 @@ void layoutView(App& app, bool embedded)
+@@ -1914,6 +1936,61 @@ void layoutView(App& app, bool embedded)
  
  /// A frame of the menus (out of a game): --mouse-script's steps, a movie or the legal screen, the
  /// menus and Options with the pointer's sparks, presented (a --screenshot run's shot once due).
@@ -633,7 +620,7 @@ index 637b796..e47b4e7 100644
  SDL_AppResult menusFrame(App& app, bool shotReady)
  {
      while (!app.mouseScript.empty() && SDL_GetTicks() >= app.mouseScript.front().atMs) {
-@@ -1969,8 +2046,10 @@ SDL_AppResult menusFrame(App& app, bool shotReady)
+@@ -1970,8 +2047,10 @@ SDL_AppResult menusFrame(App& app, bool shotReady)
      SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
      SDL_RenderClear(app.renderer);
      if (app.legal) {
@@ -644,7 +631,7 @@ index 637b796..e47b4e7 100644
          app.menus->draw(app.renderer, app.camera.viewWidth, app.camera.viewHeight);
      }
      if (const auto notice = updateWaitNotice(app, SDL_GetTicks())) {
-@@ -2817,6 +2896,16 @@ void runConsoleScript(App& app)
+@@ -2805,6 +2884,16 @@ void runConsoleScript(App& app)
  SDL_AppResult SDL_AppIterate(void* appstate)
  {
      auto* app = static_cast<App*>(appstate);
@@ -661,7 +648,7 @@ index 637b796..e47b4e7 100644
      LocalHost::pumpRetired(); // (hosts that left their game, gone once their players acked)
      tickHost(*app);
      checkSession(*app); // (a map editor session's client side)
-@@ -2997,7 +3086,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
+@@ -2985,7 +3074,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
                      app->audio->cue(cue);
                  }
              }
@@ -834,7 +821,7 @@ index 9f570c4..f787cc0 100644
      bool operator==(const PadSettings&) const = default;
  };
 diff --git a/noxsdl/src/pad/pad_game.cpp b/noxsdl/src/pad/pad_game.cpp
-index e7864b5..aaa967d 100644
+index cf81cdb..a584047 100644
 --- a/noxsdl/src/pad/pad_game.cpp
 +++ b/noxsdl/src/pad/pad_game.cpp
 @@ -285,7 +285,12 @@ std::optional<pad::PadEdge> padEventFirst(App& app, SDL_Event& event)
@@ -1036,145 +1023,6 @@ index 36702e7..11dab2b 100644
  /// The height a prompt draws at for `h`: a pair's at least kMinPairHeight.
  float promptHeight(const PromptLabels& prompt, float h);
  /// A prompt (the modifier's glyph, a "+", the button's), as drawGlyph; 0 wide with no button.
-diff --git a/noxsdl/src/quickbar.cpp b/noxsdl/src/quickbar.cpp
-index b41770a..fbec06f 100644
---- a/noxsdl/src/quickbar.cpp
-+++ b/noxsdl/src/quickbar.cpp
-@@ -824,7 +824,12 @@ void stepFlight(App& app)
-         const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(0.001f, std::hypot(dx, dy));
-         f.step = {dx / len * speed, dy / len * speed};
-     }
--    for (int n = 0; n < 2; ++n) {
-+    // (noxcore-arkos) Two trail sparks a step, as the game's: one here, the other halfway to the next step
-+    // (drawFlight) - at 60 FPS one appears every drawn frame instead of two every other frame. Not drawn
-+    // halfway (30 FPS): both here.
-+    const int now = f.halfSparked ? 1 : 2;
-+    f.halfSparked = false;
-+    for (int n = 0; n < now; ++n) {
-         const int timer = p.rand(2, 4);
-         const int size = p.rand(1, 2);
-         const int y = static_cast<int>(f.pos.y) + p.rand(0, 0x1E);
-@@ -862,8 +867,24 @@ void drawFlight(App& app)
-         return;
-     }
-     const float s = Hud::scale(app.camera.viewWidth, app.camera.viewHeight);
--    const SDL_FRect dst{(app.flight->pos.x + sp->offsetX) * s, (app.flight->pos.y + sp->offsetY) * s, sp->width * s,
--                        sp->height * s};
-+    // (noxcore-arkos) Stepped at 30 a second (stepFlight, by clockFrame): drawn as far along its step as the
-+    // clock is past it, so at 60 FPS it glides instead of moving every other frame.
-+    // (From the clock frame it was last stepped on, flightFrame: measured from the clock's own last frame, a frame
-+    // whose step came just before the clock turned over was drawn a step back - a double image.)
-+    const double clock = static_cast<double>(SDL_GetTicksNS()) * 30.0 / 1e9;
-+    const float between = app.flight->burst ? static_cast<float>(std::clamp(clock - static_cast<double>(app.flightFrame), 0.0, 1.0)) : 0.0f;
-+    const float fx = app.flight->pos.x + app.flight->step.x * between;
-+    const float fy = app.flight->pos.y + app.flight->step.y * between;
-+    if (app.flight->burst && between >= 0.5f && !app.flight->halfSparked && app.book) {
-+        // The step's second trail spark, halfway (stepFlight threw the first).
-+        auto& p = app.book->particles;
-+        const int timer = p.rand(2, 4);
-+        const int size = p.rand(1, 2);
-+        p.add(app.flight->ability ? 3 : 0, static_cast<int>(fx) + p.rand(0, 0x1E), static_cast<int>(fy) + p.rand(0, 0x1E), 0, 0, 0,
-+              size, timer, 1, true);
-+        app.flight->halfSparked = true;
-+    }
-+    const SDL_FRect dst{(fx + sp->offsetX) * s, (fy + sp->offsetY) * s, sp->width * s, sp->height * s};
-     app.sprites->render(*sp, nullptr, dst);
- }
- 
-diff --git a/noxsdl/src/screen_particles.cpp b/noxsdl/src/screen_particles.cpp
-index 04cfa51..8160bb7 100644
---- a/noxsdl/src/screen_particles.cpp
-+++ b/noxsdl/src/screen_particles.cpp
-@@ -195,7 +195,7 @@ void ScreenParticles::shellPointer(SDL_Point mouse, bool pressed, const std::fun
- }
- 
- void ScreenParticles::draw(SDL_Renderer* renderer, std::uint32_t frame, float scale, float offsetX, float offsetY,
--                           float width, float height, bool glow)
-+                           float width, float height, bool glow, float between)
- {
-     if (frame_ == 0 || frame < frame_) {
-         frame_ = frame;
-@@ -225,20 +225,35 @@ void ScreenParticles::draw(SDL_Renderer* renderer, std::uint32_t frame, float sc
-     camera.y = -offsetY / scale + static_cast<float>(outH) / (2 * scale);
-     SDL_Texture* tex = glow ? glowTexture(renderer) : nullptr;
-     const bool smooth = fxdraw::smoothOn();
--    for (const auto& s : sparks_) {
--        const auto& c = kColors[static_cast<std::size_t>(s.kind)];
--        // Smooth drawing takes the exact position; the exe's shapes sit on whole pixels.
--        const float x = smooth ? static_cast<float>(s.x) / 65536.0f : static_cast<float>(s.x >> 16);
--        const float y = smooth ? static_cast<float>(s.y) / 65536.0f : static_cast<float>(s.y >> 16);
--        if (tex && s.size > 0) {
--            // The glow: size + 4 round, intensity size x 32, added on.
--            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
--            fxdraw::glow(renderer, camera, tex, x, y, c.glow, static_cast<float>(s.size + 4), s.size * 32);
-+    // Smooth drawing takes the exact position; the exe's shapes sit on whole pixels.
-+    // (noxcore-arkos) `between` of the way to its next step (its velocity, gravity's pull too).
-+    const auto at = [&](const Spark& s) {
-+        const float bx = static_cast<float>(s.x) + static_cast<float>(s.vx) * between;
-+        const float by = static_cast<float>(s.y) + (static_cast<float>(s.vy) + static_cast<float>(s.gravity) * between) * between;
-+        return SDL_FPoint{smooth ? bx / 65536.0f : std::floor(bx / 65536.0f), smooth ? by / 65536.0f : std::floor(by / 65536.0f)};
-+    };
-+    // (noxcore-arkos) All the glows, then all the points: drawn spark by spark, the blend and the drawing
-+    // kind changed twice a spark, so the renderer couldn't batch them - a spellbook award's burst (600
-+    // sparks, their trails up to 2048) was thousands of GPU draws, a 35 ms frame. In two runs each is a
-+    // batch. (A point now sits over a later spark's glow instead of under it: not to be seen.)
-+    if (tex) {
-+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
-+        for (const auto& s : sparks_) {
-+            if (s.size > 0) {
-+                // The glow: size + 4 round, intensity size x 32, added on.
-+                const SDL_FPoint p = at(s);
-+                fxdraw::glow(renderer, camera, tex, p.x, p.y, kColors[static_cast<std::size_t>(s.kind)].glow,
-+                             static_cast<float>(s.size + 4), s.size * 32);
-+            }
-         }
-+    }
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+    for (const auto& s : sparks_) {
-         // The point (drawPointMB), size / 2.
--        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+        const auto& c = kColors[static_cast<std::size_t>(s.kind)];
-+        const SDL_FPoint p = at(s);
-         SDL_SetRenderDrawColor(renderer, c.point.r, c.point.g, c.point.b, 255);
--        fxdraw::point(renderer, camera, x, y, s.size >> 1);
-+        fxdraw::point(renderer, camera, p.x, p.y, s.size >> 1);
-     }
-     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
- }
-diff --git a/noxsdl/src/screen_particles.hpp b/noxsdl/src/screen_particles.hpp
-index a9f3cea..3a655cc 100644
---- a/noxsdl/src/screen_particles.hpp
-+++ b/noxsdl/src/screen_particles.hpp
-@@ -43,8 +43,10 @@ public:
- 
-     /// Moves them on to `frame` (30 a second) and draws them: game pixel (x, y) at output
-     /// (offsetX + x * scale, offsetY + y * scale), on a screen `width` x `height` game pixels.
-+    /// (noxcore-arkos) `between`: how far (0-1) the clock is past `frame` toward the next: each spark drawn
-+    /// that far along its velocity, so at 60 FPS it moves every drawn frame, not every other.
-     void draw(SDL_Renderer* renderer, std::uint32_t frame, float scale, float offsetX, float offsetY, float width,
--              float height, bool glow);
-+              float height, bool glow, float between = 0.0f);
- 
-     /// One frame of the shell pointer's sparks (the shell's main loop), the mouse at `mouse` in the menus'
-     /// 640 x 480 pixels with the left button `pressed`; `boom` plays ShellMouseBoom with a press's
-diff --git a/noxsdl/src/spellbook.cpp b/noxsdl/src/spellbook.cpp
-index 32ae372..e5b7878 100644
---- a/noxsdl/src/spellbook.cpp
-+++ b/noxsdl/src/spellbook.cpp
-@@ -646,7 +646,12 @@ void Spellbook::draw(SDL_Renderer* renderer, const BookContext& ctx, int w, int
- {
-     const float s = Hud::scale(w, h);
-     lastHeight_ = static_cast<int>(static_cast<float>(h) / s);
--    particles.draw(renderer, ctx.frame, s, 0, 0, static_cast<float>(w) / s, static_cast<float>(h) / s, true);
-+    // (noxcore-arkos) ctx.frame is clockFrame (30 a second): how far the clock is into it, for the sparks' in-between.
-+    // (From ctx.frame, what the sparks are stepped to: measured from the clock's own frame, one whose context was
-+    // made just before the clock turned over was drawn a step back.)
-+    const double clock = static_cast<double>(SDL_GetTicksNS()) * 30.0 / 1e9;
-+    const float between = static_cast<float>(std::clamp(clock - static_cast<double>(ctx.frame), 0.0, 1.0));
-+    particles.draw(renderer, ctx.frame, s, 0, 0, static_cast<float>(w) / s, static_cast<float>(h) / s, true, between);
-     if (!open_) {
-         return;
-     }
 diff --git a/noxsdl/src/text.cpp b/noxsdl/src/text.cpp
 index e17f4cb..b808987 100644
 --- a/noxsdl/src/text.cpp

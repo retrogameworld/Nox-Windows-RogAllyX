@@ -2,6 +2,16 @@
 
 What changed in each release of Nox for the ROG Ally X (a Windows handheld fork of NoX Core). The newest is at the top.
 
+## v1.0.2 (2026-12-10)
+- **NoX Core of 2026-12-09** (`ce4ca0e`) merged in: 8 upstream changes since `46b8d1b`, among them attack once per
+  press as in the original game (holding RT swings once; staffs that keep casting still do), smoother movement and
+  no wobbling decorations, additions to the experimental 3D view, `nox.control` and levels 1-127 for `nox.setLevel`
+  in mods, and the control codes named as the original client sends them.
+- **The spellbook award at 60 FPS** is now NoX Core's own: this fork's fix went to NoX Core as a pull request
+  (mordentral/NoXCore#43) and was merged with a clean-up on top; this fork's copy gave way to it. The other overlap
+  (no pointer while "Use a controller?" is asked with no mouse) keeps this fork's change in NoX Core's new layout.
+  The changes patch is now `changes-vs-noxcore-ce4ca0e.patch`.
+
 ## v1.0.1 (2026-12-09)
 - **NoX Core of 2026-12-08** (`46b8d1b`) merged in: 16 upstream changes since `b4cbba9`, among them Simplified
   Chinese, Korean and Russian game text on any install, the language files in one sectioned format (the zip's

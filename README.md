@@ -16,6 +16,15 @@ is the easiest).
 The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 [Nox-RG353V-Portmaster](https://github.com/retrogameworld/Nox-RG353V-Portmaster).
 
+## What's new in v1.0.2 (2026-12-10)
+- **NoX Core of 2026-12-09** (`ce4ca0e`) merged in: 8 upstream changes since `46b8d1b`. Among them:
+  - **Attack once per press**, as in the original game: holding **RT** swings once; press again to swing again.
+    Staffs that keep casting (Chain Lightning, the Oblivion Orb) still keep going from one press.
+  - **Smoother movement** and no more wobbling decorations; additions to NoX Core's experimental 3D view.
+  - **The spellbook award smooth at 60 FPS** is now part of NoX Core itself: this fork's fix, sent to NoX Core as a
+    pull request and merged by its author with a clean-up on top.
+  - For mods: `nox.control`, `nox.setLevel` up to level 127, control codes named as the original client sends them.
+
 ## What's new in v1.0.1 (2026-12-09)
 - **NoX Core of 2026-12-08** (`46b8d1b`) merged in: 16 upstream changes since `b4cbba9`, among them Simplified
   Chinese, Korean and Russian game text on any install, the language files in one sectioned format (the zip's
@@ -42,7 +51,6 @@ The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 | Save / load lists | the time wraps onto a second line; highlight stops short of the box | date and time on one line in your Windows date format; highlight fills the row |
 | Skipping logos and chapter pictures | B only | A or B |
 | Captain's speech, first sounds, level music | start under the chapter picture (the speech is cut off when you skip it) | wait until the picture is gone and the level is shown |
-| Spellbook award (sparkles, flying icon) | moves 30 times a second: jitters at 60 FPS | smooth at 60 FPS |
 | Volume buttons | count as key presses (skip the intro) | ignored by the game |
 | "Use a controller?" pointer | a mouse pointer sits in the corner with no mouse | no pointer without a mouse |
 
@@ -57,7 +65,7 @@ Controller screens.
 - Optional, recommended: **NoX Core's HD image pack** (`video_hd.nxp`) from [noxhub.net](https://noxhub.net/).
 
 ## Setup
-1. Download **NoxRogAllyX_Windows_v1.0.1.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
+1. Download **NoxRogAllyX_Windows_v1.0.2.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
    and unzip it anywhere, e.g. `C:\Games\NoxRogAllyX`.
 2. Add the game, one of two ways:
    - **Copy** your Nox folder's game files into it (`gamedata.bin`, `thing.bin`, `video.bag`, `maps`, `music`,
@@ -141,7 +149,7 @@ What changed is in [CHANGELOG.md](CHANGELOG.md) and "What's new" at the top of t
 
 ## How it works (short)
 Every change is marked in the source with `(noxcore-arkos)` (shared with the RG353V version) or `(noxcore-ally)`
-(new here). The full difference from NoX Core is [`source/rogallyx/changes-vs-noxcore-46b8d1b.patch`](source/rogallyx/changes-vs-noxcore-46b8d1b.patch).
+(new here). The full difference from NoX Core is [`source/rogallyx/changes-vs-noxcore-ce4ca0e.patch`](source/rogallyx/changes-vs-noxcore-ce4ca0e.patch).
 - **Starting clean** (`main.cpp`): the window is created hidden and shown on the first frame, after loading and
   with Display applied. SDL makes a hidden window fullscreen as it's shown.
 - **Fullscreen at the best mode** (`app_settings.cpp`): SDL's list of the display's modes, largest then fastest
