@@ -16,6 +16,18 @@ is the easiest).
 The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 [Nox-RG353V-Portmaster](https://github.com/retrogameworld/Nox-RG353V-Portmaster).
 
+## What's new in v1.0.3 (2026-12-10)
+- **Saved games come back exactly as you left them.** Until now, loading a save closed the map, took off every
+  buff (Force Field, Haste, the protections, Treading Lightly...) and cured poison: a free cure. Now a save also
+  keeps:
+  - **the map**, open or closed;
+  - **every enchantment on your character**, good or bad, with the time it had left (and the Force Field's
+    remaining strength), for every class;
+  - **poison**, at the same level.
+
+  It works for loading in a game and from the character screen. Saves made before v1.0.3 don't hold this, so they
+  still load the old way.
+
 ## What's new in v1.0.2 (2026-12-10)
 - **NoX Core of 2026-12-09** (`ce4ca0e`) merged in: 8 upstream changes since `46b8d1b`. Among them:
   - **Attack once per press**, as in the original game: holding **RT** swings once; press again to swing again.
@@ -48,6 +60,7 @@ The Linux handheld version (Anbernic RG353V, PortMaster) is its own project:
 | Spell and potion prompts | small, can run off the screen | 1.6x larger (pairs 1.3x), always on screen |
 | Face button layout | fixed | **Button Layout**: Standard, or RG353V (A on the right, as on Anbernic handhelds) |
 | Inventory's map square | drawn, but does nothing | opens and closes the map (controller and mouse) |
+| Loading a saved game | the map closed, every buff and poison gone | as it was saved: the map, the character's enchantments with their time left, poison |
 | Save / load lists | the time wraps onto a second line; highlight stops short of the box | date and time on one line in your Windows date format; highlight fills the row |
 | Skipping logos and chapter pictures | B only | A or B |
 | Captain's speech, first sounds, level music | start under the chapter picture (the speech is cut off when you skip it) | wait until the picture is gone and the level is shown |
@@ -65,7 +78,7 @@ Controller screens.
 - Optional, recommended: **NoX Core's HD image pack** (`video_hd.nxp`) from [noxhub.net](https://noxhub.net/).
 
 ## Setup
-1. Download **NoxRogAllyX_Windows_v1.0.2.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
+1. Download **NoxRogAllyX_Windows_v1.0.3.zip** from [Releases](https://github.com/retrogameworld/Nox-Windows-RogAllyX/releases)
    and unzip it anywhere, e.g. `C:\Games\NoxRogAllyX`.
 2. Add the game, one of two ways:
    - **Copy** your Nox folder's game files into it (`gamedata.bin`, `thing.bin`, `video.bag`, `maps`, `music`,
